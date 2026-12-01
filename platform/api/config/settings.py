@@ -25,7 +25,7 @@ if ADMIN_CUSTOM_ORIGIN not in CSRF_TRUSTED_ORIGINS:
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
     "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles", "django.contrib.humanize",
-    "rest_framework", "corsheaders", "core", "onclass_control",
+    "rest_framework", "corsheaders", "core",
 ]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware", "core.middleware.PartnerAdminSecurityHeadersMiddleware",
@@ -94,7 +94,6 @@ REST_FRAMEWORK = {
         "naver_complete": "10/minute", "apple_login": "10/minute",
         "vehicle_transfer": "5/minute", "verified_record": "10/minute",
         "attendance": "30/minute",
-        "onclass_login": "10/minute",
         "cafe_search": "20/minute",
         "booking": "20/minute",
         "point_redemption": "120/minute",
