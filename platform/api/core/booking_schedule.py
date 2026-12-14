@@ -40,7 +40,7 @@ def _aware(day, clock):
     return timezone.make_aware(datetime.combine(day, clock), timezone.get_current_timezone())
 
 
-def is_slot_available(partner, starts_at, duration_minutes, *, exclude_booking_id=None, resource_id=None):
+def is_slot_available(partner, starts_at, duration_minutes, *, exclude_booking_id=None, resource_id=None, exclude_order=None):
     local_start = timezone.localtime(starts_at)
     day = local_start.date()
     window = opening_window(partner, day)
@@ -57,6 +57,12 @@ def is_slot_available(partner, starts_at, duration_minutes, *, exclude_booking_i
         if minutes_from_open % interval or starts_at.second or starts_at.microsecond:
             return False, f"예약 시작 시각은 {interval}분 간격으로 선택해 주세요."
     end_at = starts_at + timedelta(minutes=duration_minutes)
+    from .models import OilOrder
+    holds = OilOrder.objects.filter(partner=partner, status="waiting",
+        expires__gt=timezone.now(), scheduled_at__lt=end_at, scheduled_at__gt=starts_at-timedelta(hours=8))
+    for hold in holds.exclude(pk=exclude_order).only("scheduled_at", "duration_minutes"):
+        if hold.scheduled_at + timedelta(minutes=hold.duration_minutes) > starts_at:
+            return False, BOOKING_OVERLAP_REASON
     bookings = PartnerBooking.objects.filter(
         partner=partner, status__in=ACTIVE_BOOKING_STATUSES,
         scheduled_at__lt=end_at,
@@ -107,6 +113,11 @@ def available_slots(partner, day, service_name):
         partner=partner, status__in=ACTIVE_BOOKING_STATUSES,
         scheduled_at__lt=closing,
     ).only("scheduled_at", "duration_minutes", "assigned_resource_id"))
+    from .models import OilOrder
+    for hold in OilOrder.objects.filter(partner=partner, status="waiting", expires__gt=timezone.now(),
+            scheduled_at__lt=closing,scheduled_at__gt=current-timedelta(hours=8)).only("scheduled_at","duration_minutes"):
+        hold.assigned_resource_id = None
+        active_bookings.append(hold)
     resources = list(PartnerWorkResource.objects.filter(partner=partner, is_active=True).values_list("pk", "kind"))
     resource_groups = {}
     for resource_id, kind in resources:

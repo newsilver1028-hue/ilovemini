@@ -130,8 +130,9 @@ class PartnerAdminSite(AdminSite):
         return app_list
 
     def get_urls(self):
-        from .package_settlements import settlement_view
+        from .package_settlements import settlement_view, upcoming
         return [
+            path("package-settlements/upcoming/", self.admin_view(upcoming), name="package-upcoming"),
             path("package-settlements/", self.admin_view(settlement_view), {"site": self}, name="package-settlements"),
             path(
                 "work-orders/<int:work_order_id>/quote/",
@@ -224,7 +225,10 @@ class PartnerAdminSite(AdminSite):
             PartnerWorkOrder.Status.IN_PROGRESS,
             PartnerWorkOrder.Status.READY,
         ]
+        from .models import PartnerPackageSettlement
+        upcoming = PartnerPackageSettlement.objects.filter(partner_id__in=partner_ids,state="open")
         context["partner_dashboard"] = {
+            "prepaid_expected": upcoming.aggregate(amount=Sum("labor")+Sum("filters"))["amount"] or 0,
             "can_manage_work": can_manage_work,
             "can_verify_records": can_verify_records,
             "today_bookings": bookings.filter(scheduled_at__date=today).count(),
@@ -811,6 +815,9 @@ class PartnerBookingAdmin(admin.ModelAdmin):
 
     @admin.display(description="작업 종류", ordering="service_type")
     def service_label(self, obj):
+        entry = getattr(obj,"prepaid_settlement",None)
+        if entry:
+            return f"{obj.service_type} · 선결제 {entry.get_state_display()} · 업체 정산 {entry.total:,}원"
         return obj.service_type or "미등록"
 
     @admin.display(description="예상 작업 시간", ordering="duration_minutes")
@@ -873,7 +880,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).filter(
             partner_id__in=staff_partners(request, booking=True)
-        ).select_related("partner", "customer", "vehicle", "assigned_resource")
+        ).select_related("partner", "customer", "vehicle", "assigned_resource", "prepaid_settlement")
 
     def changelist_view(self, request, extra_context=None):
         extra_context = extra_context or {}
@@ -932,7 +939,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
                 "has_conflict": has_conflict,
                 "plate": vehicle.plate_number if vehicle and vehicle.plate_number else "차량번호 미등록",
                 "phone": booking.contact_phone or "연락처 미등록",
-                "service": booking.service_type,
+                "service": self.service_label(booking),
                 "resource": str(booking.assigned_resource) if booking.assigned_resource_id else "미배정",
                 "status": booking.get_status_display(),
                 "status_code": booking.status,
@@ -986,7 +993,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         if not change or obj.partner_id not in staff_partners(request, booking=True):
             raise Http404
-        previous = PartnerBooking.objects.filter(pk=obj.pk, partner_id=obj.partner_id).values("status", "partner_note", "scheduled_at", "duration_minutes", "assigned_resource_id").first()
+        previous = PartnerBooking.objects.select_for_update().filter(pk=obj.pk, partner_id=obj.partner_id).values("status", "partner_note", "scheduled_at", "duration_minutes", "assigned_resource_id").first()
         if previous is None:
             raise Http404
         allowed = {

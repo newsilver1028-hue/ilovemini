@@ -1142,7 +1142,7 @@ class PartnerBookingViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         memberships = PartnerStaff.objects.filter(user=self.request.user, is_active=True,
             can_manage_bookings=True, partner__is_active=True).values("partner_id")
-        return PartnerBooking.objects.select_related("partner", "vehicle", "customer").filter(
+        return PartnerBooking.objects.select_related("partner", "vehicle", "customer", "prepaid_settlement").filter(
             Q(customer=self.request.user) | Q(partner_id__in=memberships)
         ).distinct()
 
@@ -1166,6 +1166,8 @@ class PartnerBookingViewSet(viewsets.ModelViewSet):
             return Response({"detail": "예약자만 취소할 수 있습니다."}, status=status.HTTP_403_FORBIDDEN)
         if booking.status not in (PartnerBooking.Status.REQUESTED, PartnerBooking.Status.CONFIRMED):
             return Response({"detail": "현재 상태에서는 취소할 수 없습니다."}, status=status.HTTP_409_CONFLICT)
+        if hasattr(booking, "prepaid_settlement"):
+            return Response({"detail":"선결제 예약은 판매처에 결제 취소를 요청하세요. 취소 확인 후 예약도 취소됩니다."},status=409)
         cancellation_reason = str(request.data.get("cancellation_reason", "")).strip()
         # Keep old installed clients working while newer clients collect a reason.
         if not cancellation_reason:

@@ -1620,3 +1620,40 @@ class AssistantUsageAdmin(AdminCalendarMixin, admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+from .models import OilOrder, OilPackage
+
+
+@admin.register(OilPackage)
+class OilPackageAdmin(admin.ModelAdmin):
+    list_display = ("partner", "name", "price", "labor", "filters", "active")
+    list_filter = ("active", "partner")
+    def has_module_permission(self, request):
+        return request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    has_change_permission = has_view_permission
+    has_delete_permission = has_view_permission
+    has_add_permission = has_module_permission
+
+
+@admin.register(OilOrder)
+class OilOrderAdmin(admin.ModelAdmin):
+    readonly_fields = tuple(field.name for field in OilOrder._meta.fields)
+    list_display = ("reference", "partner", "scheduled_at", "price", "labor", "filters", "status")
+    list_filter = ("status", "partner")
+    search_fields = ("reference",)
+    ordering = ("-id",)
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    has_delete_permission = has_change_permission
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_superuser

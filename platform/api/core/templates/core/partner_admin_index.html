@@ -11,8 +11,40 @@
       <h1 id="workshop-title">정비 운영</h1>
       <p>{{ partner_dashboard.today|date:"Y년 n월 j일" }} 업무와 차량 입고부터 출고까지 한곳에서 관리합니다.</p>
     </div>
-    {% if partner_dashboard.can_manage_work %}<div class="workshop-header-actions"><a class="workshop-queue-open" href="{% url 'partner_admin:package-settlements' %}">선결제 정산</a><a class="workshop-queue-open" href="{{ kakao_channel_settings_url }}">카카오톡 채널 설정</a><a class="workshop-primary-action" href="{% url 'partner_admin:core_partnerworkorder_add' %}">＋ 정비 접수</a></div>{% endif %}
+    {% if partner_dashboard.can_manage_work %}<div class="workshop-header-actions"><a id="oil-total" class="workshop-queue-open" href="{% url 'partner_admin:package-settlements' %}">선결제 정산 · 예정 {{ partner_dashboard.prepaid_expected|comma }}원</a><a class="workshop-queue-open" href="{{ kakao_channel_settings_url }}">카카오톡 채널 설정</a><a class="workshop-primary-action" href="{% url 'partner_admin:core_partnerworkorder_add' %}">＋ 정비 접수</a></div>{% endif %}
   </header>
+  {% if partner_dashboard.can_manage_work %}
+  <aside class="workshop-schedule-warning" id="oil-recent" hidden aria-live="polite" style="display:none;overflow-wrap:anywhere"></aside>
+  <script>
+  (()=>{
+    const panel=document.getElementById('oil-recent'),total=document.getElementById('oil-total');
+    let previous='',loading=false;
+    async function refresh(){
+      if(document.hidden||loading)return;
+      loading=true;
+      try{
+        const r=await fetch("{% url 'partner_admin:package-upcoming' %}",{cache:'no-store'});
+        if(!r.ok||r.redirected){panel.style.display='none';previous='';return}
+        const data=await r.json(),snapshot=JSON.stringify(data);
+        if(snapshot===previous)return;
+        previous=snapshot;
+        total.textContent='선결제 정산 · 예정 '+data.expected.toLocaleString('ko-KR')+'원';
+        panel.replaceChildren();
+        panel.hidden=!data.recent.length;
+        panel.style.display=data.recent.length?'block':'none';
+        for(const row of data.recent){
+          const link=document.createElement('a');
+          link.href="{% url 'partner_admin:core_partnerbooking_change' 999999 %}".replace('/999999/', '/'+row.booking+'/');
+          link.textContent=['선결제 예약',row.shop,row.time,row.name,'정산 예정 '+row.total.toLocaleString('ko-KR')+'원'].join(' · ');
+          link.style.display='block';panel.append(link);
+        }
+      }catch{previous='';panel.style.display='none'}
+      finally{loading=false}
+    }
+    refresh();setInterval(refresh,30000);document.addEventListener('visibilitychange',refresh);
+  })()
+  </script>
+  {% endif %}
 
   {% if partner_dashboard.can_manage_work and partner_dashboard.partners_without_weekly_hours %}
   <aside class="workshop-schedule-warning" role="status">

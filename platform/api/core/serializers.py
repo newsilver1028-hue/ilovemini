@@ -205,6 +205,16 @@ class OfferSerializer(serializers.ModelSerializer):
 
 
 class PartnerBookingSerializer(serializers.ModelSerializer):
+    prepaid = serializers.SerializerMethodField()
+
+    def get_prepaid(self,obj):
+        row = getattr(obj, "prepaid_settlement", None)
+        if not row:
+            return None
+        result = {"state":row.get_state_display()}
+        if self.get_can_manage(obj):
+            result.update(settlement_krw=row.total, labor=row.labor, filters=row.filters)
+        return result
     partner_name = serializers.CharField(source="partner.name", read_only=True)
     partner_branch_label = serializers.CharField(source="partner.branch_label", read_only=True)
     partner_region = serializers.CharField(source="partner.region", read_only=True)
@@ -217,7 +227,7 @@ class PartnerBookingSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = PartnerBooking
-        fields = ["id", "partner", "partner_name", "partner_branch_label", "partner_region", "vehicle", "vehicle_name", "vehicle_plate_number", "scheduled_at", "duration_minutes", "assigned_resource",
+        fields = ["prepaid", "id", "partner", "partner_name", "partner_branch_label", "partner_region", "vehicle", "vehicle_name", "vehicle_plate_number", "scheduled_at", "duration_minutes", "assigned_resource",
                   "service_type", "customer_note", "contact_phone", "status", "status_label", "can_manage", "can_verify_records", "is_customer",
                   "cancellation_reason", "partner_note", "requested_at", "updated_at"]
         # Resource allocation is workshop-managed. Public booking callers must

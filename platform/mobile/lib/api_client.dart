@@ -349,6 +349,20 @@ class ApiClient {
         as String;
   }
 
+  Future<Uri> oilCheckout(int shop, Map<String,dynamic> data) async {
+    final token = await _storage.read(key:'access_token');
+    if (demoMode || token == null) throw Exception('로그인이 필요합니다.');
+    final response = await _client.post(_uri('oil/$shop'),
+      headers:{'Authorization':'Bearer $token','Content-Type':'application/json'},
+      body:jsonEncode(data));
+    if (response.statusCode != 201) throw Exception(_message(response));
+    final url = Uri.parse(jsonDecode(response.body)['url'] as String);
+    if (url.scheme != 'https' || url.origin != Uri.parse(_baseUrl).origin || !url.path.startsWith('/oil/pay/')) {
+      throw Exception('결제 주소를 확인할 수 없습니다.');
+    }
+    return url;
+  }
+
   Future<Map<String, dynamic>> createPartnerBooking(
       Map<String, dynamic> data) async {
     if (demoMode) throw Exception('예약을 서버에 저장하려면 정식 API에 로그인해야 합니다.');

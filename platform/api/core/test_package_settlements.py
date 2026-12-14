@@ -1,35 +1,123 @@
+import base64
+import hashlib
+import hmac
+import json
+import os
+import time
+from unittest.mock import patch
+
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
+from rest_framework.test import APIClient
+
 from . import test_workshop_audit as fixture
-from .models import PartnerPackageSettlement as Entry, PartnerPayment, PartnerDailyClose, PartnerStaff
+from .models import (OilOrder, OilPackage, PartnerBooking, PartnerPackageSettlement as Entry,
+                     PartnerPayment, PartnerDailyClose, PartnerStaff)
+from .oil_checkout import reconcile
+from .booking_schedule import is_slot_available
 
 
+@patch.dict(os.environ, UM_OIL_CHECKOUT="live", PORTONE_STORE_ID="test-store",
+    PORTONE_CHANNEL_KEY="test-channel", PORTONE_API_SECRET="fake", PORTONE_WEBHOOK_SECRET="dGVzdA==")
 class PackageTests(TestCase):
-    setUp = fixture.WorkshopAuditTests.setUp
+    def setUp(self):
+        fixture.WorkshopAuditTests.setUp(self)
+        self.url = reverse("partner_admin:package-settlements")
+        self.checkout = reverse("oil-checkout",args=[self.partner.pk])
+        self.api = APIClient()
+        self.api.force_authenticate(user=self.owner)
+        self.rate = OilPackage.objects.create(partner=self.partner,name="오일 교환",terms="테스트",
+            price=165000,labor=44000,filters=22000,active=True)
+        self.data = dict(package=self.rate.pk,expected_price=165000,vehicle=self.vehicle.pk,
+                         scheduled_at=self.start.isoformat(),labor=1,filters=5)
+
+    def prepare(self):
+        r = self.api.post(self.checkout,self.data,format="json")
+        self.assertEqual(r.status_code,201,r.content)
+        self.assertContains(self.client.get(r.json()["url"]),"165,000")
+        self.order = OilOrder.objects.get()
+        self.ref = self.order.reference
+        self.payment = dict(id=self.ref,storeId="test-store",channel=dict(key="test-channel",type="LIVE"),
+            amount={"total":165000,"cancelled":0},currency="KRW",status="PAID")
 
     def test_flow(self):
-        url = reverse("partner_admin:package-settlements")
-        self.assertContains(self.client.get(reverse("partner_admin:index")), url)
-        data = dict(action="add", partner=self.partner.pk, reference="TEST-1", labor=44000, filters=22000, confirmed="on")
-        for invalid in [dict(partner=self.other.pk), dict(confirmed=""), dict(filters=-1)]:
-            self.assertEqual(self.client.post(url, data | invalid).status_code, 200)
-        self.assertFalse(Entry.objects.exists())
-        self.assertEqual(self.client.post(url, data).status_code, 302)
-        self.assertContains(self.client.post(url, data), "이미 등록")
+        self.assertNotIn("labor",self.api.get(self.checkout).json()["packages"][0])
+        self.prepare()
+        self.prepare()
+        self.assertFalse(is_slot_available(self.partner,self.start,60)[0])
+        self.assertFalse(PartnerBooking.objects.exists())
+        self.rate.labor=55000
+        self.rate.save()
+        self.assertEqual(reconcile(self.ref,self.payment),"paid")
+        self.assertEqual(reconcile(self.ref,self.payment),"paid")
+        booking = PartnerBooking.objects.get()
+        self.assertEqual(booking.status,"confirmed")
         row = Entry.objects.get()
-        def move(action, code, **kwargs):
-            self.assertEqual(self.client.post(url, {"id":row.pk, "action":action, **kwargs}).status_code, code)
-        move("received",409, verified="on")
-        move("due",302)
-        move("due",409)
-        self.assertEqual(self.client.get(url).context["due"],66000)
-        move("received",400)
-        move("received",302,verified="on")
-        self.assertEqual(self.client.get(url).context["due"],0)
+        self.assertEqual(row.total,66000)
+        self.assertEqual(row.booking,booking)
+        self.assertEqual(row.partner,self.partner)
+        live = self.client.get(reverse("partner_admin:package-upcoming")).json()
+        self.assertEqual(live["recent"][0]["booking"],booking.pk)
+        self.assertEqual(live["expected"],66000)
+        self.assertContains(self.client.get(reverse("partner_admin:index")),"66,000")
+        self.assertContains(self.client.get(reverse("partner_admin:core_partnerbooking_change",args=[booking.pk])),"66,000")
+        self.assertContains(self.client.get(self.url),"66,000")
+        self.assertEqual(self.client.post(self.url,dict(action="add",labor=1)).status_code,400)
+        self.assertEqual(self.client.post(self.url,dict(action="void",id=row.pk)).status_code,409)
+        self.assertNotIn('settlement_krw',self.api.get('/api/bookings/%s/' % booking.pk).json()['prepaid'])
+        self.assertEqual(self.api.post('/api/bookings/%s/cancel/' % booking.pk).status_code,409)
+        self.assertEqual(self.client.post(self.url,dict(action="due",id=row.pk)).status_code,302)
+        self.assertEqual(self.client.get(self.url).context["due"],66000)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status,"completed")
+        self.assertEqual(self.client.post(self.url,dict(action="received",id=row.pk)).status_code,400)
+        self.assertEqual(self.client.post(self.url,dict(action="received",id=row.pk,verified="on")).status_code,302)
+        self.assertEqual(self.client.get(self.url).context["due"],0)
         self.assertFalse(PartnerPayment.objects.exists())
         self.assertFalse(PartnerDailyClose.objects.exists())
-        row = Entry.objects.create(partner=self.other,reference="HIDDEN",labor=1,updated_by=self.worker)
-        self.assertNotContains(self.client.get(url),"HIDDEN")
-        move("due",404)
+        other = Entry.objects.create(partner=self.other,reference="HIDDEN",labor=1)
+        self.assertNotContains(self.client.get(self.url),"HIDDEN")
+        self.assertEqual(self.client.post(self.url,dict(action="due",id=other.pk)).status_code,404)
         PartnerStaff.objects.filter(user=self.worker).update(can_manage_bookings=False)
-        self.assertIn(self.client.get(url).status_code,[403,302])
+        self.assertIn(self.client.get(self.url).status_code,[403,302])
+
+    def test_webhook(self):
+        self.prepare()
+        url=reverse("oil-webhook")
+        body=json.dumps(dict(type="Transaction.Paid",timestamp=timezone.now().isoformat(),
+            data=dict(paymentId=self.ref,transactionId="tx",storeId="test-store")))
+        ts=str(int(time.time()))
+        sig=base64.b64encode(hmac.digest(b"test",f"event.{ts}.{body}".encode(),"sha256")).decode()
+        self.assertEqual(self.client.post(url,body,content_type="application/json").status_code,400)
+        with patch("core.oil_checkout.requests.get") as fetch:
+            fetch.return_value.json.return_value=self.payment
+            for _ in range(2):
+                self.assertEqual(self.client.post(url,body,content_type="application/json",
+                    HTTP_WEBHOOK_ID="event",HTTP_WEBHOOK_TIMESTAMP=ts,HTTP_WEBHOOK_SIGNATURE="v1,"+sig).status_code,200)
+            self.assertEqual(Entry.objects.count(),1)
+        reconcile(self.ref,self.payment|{"status":"CANCELLED"})
+        self.assertEqual(PartnerBooking.objects.get().status,"cancelled")
+        self.assertEqual(Entry.objects.get().state,"void")
+        self.assertEqual(reconcile(self.ref,self.payment),"cancelled")
+
+    def test_wrong_amount(self):
+        self.prepare()
+        self.assertEqual(reconcile(self.ref,self.payment|{"amount":{"total":1}}),"review")
+        self.assertFalse(Entry.objects.exists())
+        self.assertFalse(PartnerBooking.objects.exists())
+
+    def test_disabled(self):
+        with patch.dict(os.environ,UM_OIL_CHECKOUT="off"):
+            self.assertEqual(self.api.get(self.checkout).json(),{"packages":[]})
+            self.assertEqual(self.api.post(self.checkout,self.data,format="json").status_code,503)
+
+    def test_booking_completed(self):
+        self.prepare()
+        reconcile(self.ref,self.payment)
+        booking=PartnerBooking.objects.get()
+        booking.status="completed"
+        booking.save()
+        self.assertEqual(Entry.objects.get().state,"due")
+        reconcile(self.ref,self.payment|{"status":"PARTIAL_CANCELLED"})
+        self.assertEqual(Entry.objects.get().state,"review")

@@ -3999,6 +3999,8 @@ class _PartnerBookingCalendarPageState
                               color: Theme.of(context)
                                   .colorScheme
                                   .onSurfaceVariant)),
+                      if (row['prepaid']?['settlement_krw'] != null)
+                        Text("선결제 · ${row['prepaid']['state']} · 업체 정산 ${row['prepaid']['settlement_krw']}원"),
                       if ((row['customer_note'] ?? '')
                           .toString()
                           .trim()
@@ -6980,6 +6982,19 @@ class PartnerBookingPage extends StatefulWidget {
 }
 
 class _PartnerBookingPageState extends State<PartnerBookingPage> {
+  List<Map<String,dynamic>> packages = [];
+  Map<String,dynamic>? package;
+
+  Future<void> loadPackages() async {
+    if (ApiClient.demoMode) return;
+    try {
+      final data = await widget.api.getMap("oil/${widget.partner['id']}");
+      if (mounted) setState(() => packages = (data['packages'] as List).cast<Map<String,dynamic>>());
+    } catch (_) {
+      // A shop without a checkout endpoint still accepts normal bookings.
+    }
+  }
+
   final formKey = GlobalKey<FormState>();
   final service = TextEditingController();
   final phone = TextEditingController();
@@ -7001,6 +7016,7 @@ class _PartnerBookingPageState extends State<PartnerBookingPage> {
         .toList();
     service.text = cats.isEmpty ? '정비·점검' : cats.first;
     loadVehicles();
+    loadPackages();
   }
 
   Future<void> loadVehicles() async {
@@ -7065,6 +7081,17 @@ class _PartnerBookingPageState extends State<PartnerBookingPage> {
         'customer_note': note.text.trim(),
       };
       payload['vehicle'] = selectedVehicleId;
+      final offer = package;
+      if (offer != null) {
+        final url = await widget.api.oilCheckout(widget.partner['id'] as int, {
+          ...payload, 'package':offer['id'], 'expected_price':offer['price']
+        });
+        if (!await launchUrl(url,mode:LaunchMode.externalApplication)) {
+          throw Exception('결제창을 열지 못했습니다.');
+        }
+        if (mounted) Navigator.pop(context, false);
+        return;
+      }
       await widget.api.createPartnerBooking(payload);
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
@@ -7091,7 +7118,7 @@ class _PartnerBookingPageState extends State<PartnerBookingPage> {
                   ].join(' · '),
                   style: Theme.of(context).textTheme.headlineSmall),
               const SizedBox(height: 8),
-              const InfoCard(
+              if (package == null) const InfoCard(
                   text:
                       '예약 요청을 보내면 업체 담당자가 확인 후 확정하거나 안내를 남깁니다. 예약 확정 전에는 업체와 통화해 주세요.'),
               const SizedBox(height: 16),
@@ -7115,7 +7142,20 @@ class _PartnerBookingPageState extends State<PartnerBookingPage> {
                       value == null ? '예약할 차량을 선택해 주세요.' : null,
                 ),
               const SizedBox(height: 12),
-              TextFormField(
+              if (packages.isNotEmpty)
+                DropdownButtonFormField<int>(
+                  initialValue: 0, isExpanded:true,
+                  decoration: const InputDecoration(labelText:'예약 방식'),
+                  items: [
+                    const DropdownMenuItem(value:0, child:Text('일반 예약 요청')),
+                    for(final item in packages)
+                      DropdownMenuItem(value:item['id'] as int, child:Text("${item['name']} · ${item['price']}원", overflow:TextOverflow.ellipsis)),
+                  ],
+                  onChanged:busy ? null : (id) => setState(() => package=id==0 ? null : packages.firstWhere((item)=> item['id']==id)),
+                ),
+              if (package != null)
+                InfoCard(text:"${package!['terms']}\n결제 후 예약이 확정됩니다. MY에서 확인하세요.")
+              else TextFormField(
                   controller: service,
                   decoration: const InputDecoration(labelText: '방문 목적'),
                   validator: (v) =>
@@ -7147,7 +7187,7 @@ class _PartnerBookingPageState extends State<PartnerBookingPage> {
                   onPressed: busy || loadingVehicles || vehicles.isEmpty
                       ? null
                       : submit,
-                  child: Text(busy ? '요청 중…' : '예약 요청 보내기')),
+                  child: Text(busy ? '요청 중…' : package == null ? '예약 요청 보내기' : "${package!['price']}원 선결제하기" )),
             ])),
       );
 
@@ -7249,7 +7289,7 @@ class _BookingListSectionState extends State<BookingListSection> {
                                         fontWeight: FontWeight.w800)),
                                 subtitle: Text(
                                     '$when · ${row['service_type']} · ${row['status_label']}\n${row['status'] == 'cancelled' ? '취소 사유: ${row['cancellation_reason'] ?? '이전 기록에 사유 없음'}' : (row['partner_note'] ?? row['customer_note'] ?? '').toString()}'),
-                                trailing: owner &&
+                                trailing: row['prepaid'] != null ? Text("선결제\n${row['prepaid']['state']}") : owner &&
                                         (status == 'requested' ||
                                             status == 'confirmed')
                                     ? TextButton(

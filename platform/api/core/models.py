@@ -1305,8 +1305,10 @@ class AssistantCall(models.Model):
 
 
 class PartnerPackageSettlement(models.Model):
+    booking = models.OneToOneField(PartnerBooking, null=True, blank=True, on_delete=models.SET_NULL, related_name="prepaid_settlement")
     class State(models.TextChoices):
         OPEN = "open", "작업 대기"
+        REVIEW = "review", "정산 보류"
         DUE = "due", "입금 대기"
         RECEIVED = "received", "입금 확인"
         VOID = "void", "취소"
@@ -1319,7 +1321,7 @@ class PartnerPackageSettlement(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True)
     received_at = models.DateTimeField(null=True)
-    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT)
 
     @property
     def total(self):
@@ -1327,3 +1329,49 @@ class PartnerPackageSettlement(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["partner", "reference"], name="unique_shop_package_ref")]
+
+
+class OilPackage(models.Model):
+    partner = models.ForeignKey(Partner, on_delete=models.PROTECT, verbose_name="업체")
+    name = models.CharField("오일·필터 교환 상품명", max_length=90)
+    terms = models.TextField("포함 규격·수량, 차종, 취소·환불 조건 및 문의처")
+    price = models.PositiveIntegerField("고객 결제액(원)")
+    labor = models.PositiveIntegerField("업체 공임(원)")
+    filters = models.PositiveIntegerField("업체 필터비(원)", default=0)
+    active = models.BooleanField("판매 승인", default=False)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "업체별 오일·필터 가격표"
+        constraints = [
+            models.CheckConstraint(condition=models.Q(labor__gt=0, price__gte=models.F("labor")+models.F("filters")), name="oil_package_positive_margin"),
+            models.UniqueConstraint(fields=["partner","name"], name="oil_package_per_shop"),
+        ]
+
+    def __str__(self):
+        return f"{self.partner} · {self.name}"
+
+
+class OilOrder(models.Model):
+    reference = models.CharField("주문번호", max_length=48, unique=True)
+    package = models.ForeignKey(OilPackage, on_delete=models.PROTECT)
+    partner = models.ForeignKey(Partner, on_delete=models.PROTECT)
+    customer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    vehicle = models.ForeignKey(Vehicle, on_delete=models.SET_NULL, null=True)
+    scheduled_at = models.DateTimeField("예약 시간")
+    duration_minutes = models.PositiveSmallIntegerField()
+    phone = models.CharField(max_length=24, blank=True)
+    note = models.CharField(max_length=500, blank=True)
+    name = models.CharField(max_length=90)
+    terms = models.TextField()
+    price = models.PositiveIntegerField()
+    labor = models.PositiveIntegerField()
+    filters = models.PositiveIntegerField()
+    expires = models.DateTimeField()
+    status = models.CharField(max_length=16, default="waiting", choices=[
+        ("waiting","결제 대기"), ("paid","결제 완료"), ("review","환불·결제 확인 필요"), ("cancelled","결제 취소")])
+    booking = models.OneToOneField(PartnerBooking, on_delete=models.SET_NULL, null=True, related_name="oil_order")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "포트원 선결제 주문"
+        indexes = [models.Index(fields=["partner","status","expires"],name="oil_holds")]

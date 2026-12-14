@@ -1,0 +1,41 @@
+{% load partner_format %}
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>오일 교환 예약 · I LOVE MINI</title>
+<style>body{background:#f4f5f7;color:#161b24;font:16px/1.65 system-ui;margin:0;padding:16px}main{max-width:480px;margin:5vh auto;padding:24px;background:white;border-radius:20px}small{font-weight:750;color:#b01e33}h1{font-size:24px}section{padding:16px 0;border-block:1px solid #ddd}button{width:100%;padding:15px;border:0;background:#bf1832;color:white;font:inherit;font-weight:700;border-radius:10px}button:disabled{opacity:.6}p{overflow-wrap:anywhere}</style></head>
+<body><main><small>I LOVE MINI · 판매자 유엠</small><h1>{{ order.name }}</h1>
+<p>작업 업체　{{ order.partner }}<br>방문 일시　{{ order.scheduled_at|date:"Y.m.d H:i" }}</p>
+<section>{{ order.terms|linebreaksbr }}</section>
+<p>결제 금액　<strong>{{ order.price|comma }}원</strong></p>
+{% csrf_token %}
+{% if order.status == 'paid' %}<strong>결제 및 예약 확정</strong><p>앱의 MY에서 예약을 확인하세요. 포함 항목은 현장에서 다시 결제하지 마세요.</p>
+{% elif order.status == 'cancelled' %}결제가 취소되었습니다.
+{% elif order.status == 'review' %}판매처 확인이 필요합니다. 다시 결제하지 마세요.
+{% elif options or returned %}
+<p role="status">결제 승인 후 예약이 확정됩니다. 이미 결제했다면 결과를 확인하세요.</p>
+{% if not returned %}<form><p><label><input type="checkbox" required> 상품 구성, 방문 일시 및 취소·환불 조건을 확인했습니다.</label></p><button>카드로 선결제</button></form>
+{{ options|json_script:"payment-data" }}
+<script src="https://cdn.portone.io/v2/browser-sdk.js"></script>{% endif %}
+<p><button id="check">결제 결과 확인</button></p>
+<script>
+const message=document.querySelector('[role=status]'),form=document.querySelector('form'),button=document.querySelector('#check')
+async function check(){
+  button.disabled=true
+  try{
+    const r=await fetch(location.pathname,{method:"POST",headers:{"X-CSRFToken":document.querySelector("[name=csrfmiddlewaretoken]").value}})
+    const data=await r.json()
+    if(['paid','review','cancelled'].includes(data.state)){location.replace(location.pathname);return}
+  }catch{}
+  message.textContent='승인을 확인하지 못했습니다. 결제했다면 다시 결제하지 말고 잠시 후 결과를 확인하세요.'
+  button.disabled=false
+}
+button.onclick=check
+if(form)form.onsubmit=async e=>{
+ e.preventDefault()
+ form.querySelector('button').disabled=true
+ try{await PortOne.requestPayment(JSON.parse(document.querySelector('#payment-data').textContent))}catch{}
+ await check()
+ form.querySelector('button').disabled=false
+}
+else check()
+</script>
+{% else %}결제 시간이 만료되었거나 판매가 중지되었습니다. 예약 내역을 확인하세요.{% endif %}
+</main></body></html>

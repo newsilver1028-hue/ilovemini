@@ -46,7 +46,11 @@ def robots_txt(request):
     return response
 
 
+from core import oil_checkout
 urlpatterns = [
+    path("api/oil/<int:partner_id>/", oil_checkout.checkout, name="oil-checkout"),
+    path("oil/pay/<str:token>/", oil_checkout.pay, name="oil-pay"),
+    path("api/oil/webhook/", oil_checkout.webhook, name="oil-webhook"),
     path("robots.txt", robots_txt, name="robots_txt"),
     path("", public_home, name="public_home"),
     path("partner/", RedirectView.as_view(url="/partner-admin/login/", permanent=False), name="partner_admin_shortcut"),
