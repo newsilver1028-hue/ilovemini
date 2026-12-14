@@ -157,3 +157,17 @@ class AssistantTest(TestCase):
             return_value=timezone.localdate() + timedelta(days=1),
         ):
             self.assertEqual(quota(self.user)["remaining_today"], 10)
+
+    def test_roof_without_ai(self):
+        q = "미니쿠퍼 컨버터블 열리다가 안열려"
+        with patch.dict("os.environ", MINI_ASSISTANT_OPENAI_KEY=""):
+            r = self.ask(q).json()
+            self.assertIn("운행하지", r["answer"])
+            self.assertFalse(r["charged"])
+            for choice, term in zip(r["choices"], ["칸막이", "전압"]):
+                self.assertIn(term, self.ask(q + " " + choice).json()["answer"])
+            self.assertEqual(len(r["choices"]), 2)
+            self.assertNotIn(
+                "지붕", self.ask("컨버터블 트렁크 안열림").json()["answer"]
+            )
+        self.remote.assert_not_called()

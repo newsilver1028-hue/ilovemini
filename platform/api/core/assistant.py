@@ -76,6 +76,11 @@ def regular(q, car):
             "safety",
             "채팅으로 주행 가능 여부를 판단할 수 없어요. 차량 경고 안내를 우선하고 안전한 곳에서 긴급출동이나 전문 점검을 요청해 주세요.",
         )
+    from .assistant_guides import roof_help
+
+    roof = roof_help(flat)
+    if roof:
+        return roof
     if re.search("정비이력|정비기록|최근정비|마지막정비|차계부|최근에.*정비", flat):
         if not car:
             return result(
