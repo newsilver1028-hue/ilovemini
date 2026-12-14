@@ -70,9 +70,11 @@ def clean_photo(file):
 
 def send(token, title, body, photo):
     fields = {'subject':title,'content':html.escape(body).replace('\n','<br>')}
+    # Naver expects URL-encoded UTF-8 inside the form. The outer
+    # application/x-www-form-urlencoded pass handles ASCII percent escapes.
+    fields = {k:quote(v,safe='') for k,v in fields.items()}
     files = None
     if photo:
-        fields = {k:quote(v,safe='') for k,v in fields.items()}
         files = {'image':('photo.jpg',photo,'image/jpeg')}
     try:
         response = requests.post(URL, data=fields, files=files,

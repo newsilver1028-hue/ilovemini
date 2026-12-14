@@ -54,7 +54,12 @@ class CafeTest(TestCase):
         self.assertEqual(self.publish(self.authenticate(),confirm=True).json()['status'],'posted')
         self.http.assert_called_once()
         self.assertEqual(self.http.call_args.args[0],URL)
-        self.assertIn('&lt;',self.http.call_args.kwargs['data']['content'])
+        from urllib.parse import unquote
+        fields=self.http.call_args.kwargs['data']
+        self.assertIn('&lt;',unquote(fields['content']))
+        self.assertEqual(unquote(fields['subject']),'와이퍼 질문')
+        encoded=requests.Request('POST', URL, data=fields).prepare().body
+        self.assertIn('%25EC',encoded)
         self.assertEqual(CafeQuestion.objects.get(status='posted').sealed,'')
 
     def test_reject(self):
