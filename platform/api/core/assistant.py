@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle, SimpleRateThrottle
 from rest_framework.views import APIView
 
+from .assistant_cafe import with_cafe
 from .assistant_budget import enabled, quota, reserve, settle
 from .mini_doctor import PRIVATE, answer
 from .models import LedgerEntry, Vehicle
@@ -282,7 +283,7 @@ class AssistantView(APIView):
             history = (history + [[q[:180], previous]])[-2:]
         return Response(
             {
-                **reply,
+                **with_cafe(reply, merged),
                 **quota(user),
                 "charged": charged,
                 "context": signing.dumps(history, salt=salt),
@@ -316,5 +317,6 @@ class GuideView(APIView):
                     "공개 가이드에서 답변을 찾지 못했어요. 로그인하면 내 차량과 정비기록을 확인할 수 있어요.",
                 )
         return Response(
-            {**reply, "charged": False}, headers={"Cache-Control": "no-store"}
+            {**with_cafe(reply, q), "charged": False},
+            headers={"Cache-Control": "no-store"},
         )
