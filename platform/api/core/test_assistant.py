@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 import json
@@ -70,36 +70,55 @@ class AssistantTest(TestCase):
 
     def test_notes_and_feedback(self):
         from .models import DoctorReview, DoctorNote
-        url = URL.replace('turn','notes')
-        data = self.ask('와이퍼').json()
-        token = data['note_token']
+
+        url = URL.replace("turn", "notes")
+        data = self.ask("와이퍼").json()
+        token = data["note_token"]
         self.assertFalse(DoctorNote.objects.exists())
-        for action in ('save','save','solved','report'):
-            self.assertEqual(self.api.post(url,dict(token=token,action=action)).status_code,200)
-            if action=='solved':
-                self.assertEqual(DoctorReview.objects.get().question,'')
-        self.assertEqual(DoctorReview.objects.get().question,'와이퍼')
-        self.assertEqual(DoctorNote.objects.count(),1)
-        saved = self.api.get(url).json()['notes'][0]
+        for action in ("save", "save", "solved", "report"):
+            self.assertEqual(
+                self.api.post(url, dict(token=token, action=action)).status_code, 200
+            )
+            if action == "solved":
+                self.assertEqual(DoctorReview.objects.get().question, "")
+        self.assertEqual(DoctorReview.objects.get().question, "와이퍼")
+        self.assertEqual(DoctorNote.objects.count(), 1)
+        saved = self.api.get(url).json()["notes"][0]
         self.api.force_authenticate(self.other)
-        self.assertEqual(self.api.get(url).json()['notes'],[])
-        self.assertEqual(self.api.post(url,dict(token=token,action='save')).status_code,403)
-        self.api.delete(url+'?token='+saved['token'])
+        self.assertEqual(self.api.get(url).json()["notes"], [])
+        self.assertEqual(
+            self.api.post(url, dict(token=token, action="save")).status_code, 403
+        )
+        self.api.delete(url + "?token=" + saved["token"])
         self.assertTrue(DoctorNote.objects.exists())
         self.api.force_authenticate(self.user)
-        self.api.delete(url+'?token='+saved['token'])
+        self.api.delete(url + "?token=" + saved["token"])
         self.assertFalse(DoctorNote.objects.exists())
 
     def test_part_lookup(self):
-        car=Vehicle.objects.create(model_name='MINI',generation='F56',plate_number='12가3456',current_odometer_km=24000)
-        VehicleOwnership.objects.create(vehicle=car,user=self.user)
-        LedgerEntry.objects.create(vehicle=car,kind='service',line_items=[{'name':'엔진 오일'}],odometer_km=21000)
-        LedgerEntry.objects.create(vehicle=car,kind='service',description='와이퍼',odometer_km=23000)
-        d=self.ask('엔진오일 언제 갈았어?',vehicle_id=car.pk).json()
-        self.assertIn('3,000km',d['answer'])
-        self.assertIn('F56',d['answer'])
-        self.assertIn('없어요',self.ask('배터리 기록',vehicle_id=car.pk).json()['answer'])
-        self.assertEqual(self.ask('경고등').json()['kind'],'clarify')
+        car = Vehicle.objects.create(
+            model_name="MINI",
+            generation="F56",
+            plate_number="12가3456",
+            current_odometer_km=24000,
+        )
+        VehicleOwnership.objects.create(vehicle=car, user=self.user)
+        LedgerEntry.objects.create(
+            vehicle=car,
+            kind="service",
+            line_items=[{"name": "엔진 오일"}],
+            odometer_km=21000,
+        )
+        LedgerEntry.objects.create(
+            vehicle=car, kind="service", description="와이퍼", odometer_km=23000
+        )
+        d = self.ask("엔진오일 언제 갈았어?", vehicle_id=car.pk).json()
+        self.assertIn("3,000km", d["answer"])
+        self.assertIn("F56", d["answer"])
+        self.assertIn(
+            "없어요", self.ask("배터리 기록", vehicle_id=car.pk).json()["answer"]
+        )
+        self.assertEqual(self.ask("경고등").json()["kind"], "clarify")
         self.remote.assert_not_called()
 
     def test_tire_prompt_and_choices(self):
@@ -107,10 +126,16 @@ class AssistantTest(TestCase):
         first = self.ask("타이어").json()
         self.assertEqual(first["kind"], "clarify")
         self.assertIn("권장 공기압", first["answer"])
-        self.assertEqual(self.ask("교체 시기", context=first["context"]).json()["kind"], "guide")
+        self.assertEqual(
+            self.ask("교체 시기", context=first["context"]).json()["kind"], "guide"
+        )
         url = URL.replace("turn", "guide")
         for choice in first["choices"]:
-            data = APIClient().post(url, {"question": "타이어 " + choice}, format="json").json()
+            data = (
+                APIClient()
+                .post(url, {"question": "타이어 " + choice}, format="json")
+                .json()
+            )
             self.assertEqual(data["kind"], "guide")
             self.assertFalse(data["charged"])
         self.remote.assert_not_called()
@@ -227,6 +252,7 @@ class AssistantTest(TestCase):
         data = self.ask(q).json()
         self.assertEqual(data["kind"], "ai")
         from urllib.parse import unquote
+
         urls = [unquote(s["url"]) for s in data["sources"]]
         self.assertIn("search?q=3도어 5도어&mi=81", urls[0])
         self.assertTrue(urls[-1].endswith("/menus/81"))
@@ -345,3 +371,99 @@ class AssistantTest(TestCase):
         self.assertNotIn("miniusa.com", str(d))
         self.assertIn("연식", d["answer"])
         self.remote.assert_not_called()
+
+    @patch("core.assistant_quotes.timezone.localdate", return_value=date(2026, 12, 14))
+    def test_member_quote(self, _clock):
+        self.api.force_authenticate(self.other)
+        car = Vehicle.objects.create(
+            model_name="MINI 로드스터",
+            generation="R59",
+            model_year=2014,
+            plate_number="12가3456",
+        )
+        VehicleOwnership.objects.create(vehicle=car, user=self.other)
+        with patch.dict("os.environ", MINI_ASSISTANT_PUBLIC="1"):
+
+            def turn(q, ctx="", consent=False):
+                return self.ask(
+                    q, vehicle_id=car.pk, context=ctx, consent=consent
+                ).json()
+
+            q = "타이어 교체 비용 얼마야?"
+            confirm = turn(q)
+            self.assertEqual(confirm["kind"], "consent")
+            self.remote.assert_not_called()
+            first = turn(q, consent=True)
+            self.assertTrue(first["charged"] and first["ai_used"])
+            self.assertIn("로드스터", first["answer"])
+            self.assertNotIn("12가3456", self.remote.call_args.args[0].data.decode())
+            self.assertIn("17인치", first["choices"])
+            size = turn("17인치", first["context"])
+            self.assertIn("런플랫", size["choices"])
+            tire = turn("런플랫", size["context"])
+            self.assertIn("2짝", tire["choices"])
+            total = turn("2짝", tire["context"])
+            self.assertIn("503,720원", total["answer"])
+            self.assertIn("17인치", total["booking_question"])
+            self.assertFalse(total["charged"])
+            self.assertEqual(turn("히터", total["context"])["kind"], "clarify")
+            self.remote.assert_called_once()
+
+    def test_quote_guardrails(self):
+        for q in ("타이어 235/55R17 가격", "타이어 16인치 런플랫 비용"):
+            reply = self.ask(q, guide_only=True).json()
+            self.assertIn("판매가가 없어요", reply["answer"])
+        self.assertEqual(
+            self.ask("브레이크가 안 들어요 수리비").json()["kind"], "safety"
+        )
+        self.assertEqual(self.ask("타이어 펑크 비용").json()["kind"], "safety")
+        self.remote.assert_not_called()
+
+    @patch("core.assistant_quotes.timezone.localdate", return_value=date(2026, 12, 14))
+    def test_guest_quote(self, _clock):
+        reply = (
+            APIClient()
+            .post(
+                URL.replace("turn", "guide"),
+                {"question": "타이어 교체 비용 17인치 일반 타이어 2짝"},
+                format="json",
+            )
+            .json()
+        )
+        self.assertIn("137,580원", reply["answer"])
+        self.assertFalse(reply["charged"])
+        self.remote.assert_not_called()
+
+    def test_no_paid_call_for_app_followups(self):
+        for suffix in ("17인치", "17인치 · 런플랫", "17인치 · 런플랫 · 2짝"):
+            reply = self.ask("타이어 교체 비용 · " + suffix, consent=False).json()
+            self.assertEqual(reply["kind"], "quote")
+            self.assertFalse(reply["charged"])
+        self.remote.assert_not_called()
+
+    def test_unverified_ai_price(self):
+        self.remote.return_value = io.BytesIO(
+            json.dumps(
+                {
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "message",
+                            "content": [{"type": "output_text", "text": "123456원"}],
+                        }
+                    ],
+                    "usage": {"input_tokens": 100, "output_tokens": 20},
+                }
+            ).encode()
+        )
+        reply = self.ask("타이어 교체 비용").json()
+        self.assertNotIn("123456", reply["answer"])
+        self.assertIn("notice", reply)
+
+    def test_expired_examples(self):
+        with patch(
+            "core.assistant_quotes.timezone.localdate", return_value=date(2027, 4, 1)
+        ):
+            r = self.ask("타이어 비용 17인치", guide_only=True).json()
+            self.assertIn("판매가가 없어요", r["answer"])
+            self.assertFalse(r["charged"])
