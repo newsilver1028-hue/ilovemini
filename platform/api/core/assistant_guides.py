@@ -56,7 +56,7 @@ def guide(question, merged, vehicle):
                         return clarify(
                             "사이드미러 기능은 차량 사양에 따라 달라요. 조수석 미러의 후진 연동 등 정확한 사용법을 확인하려면 차량 코드와 연식을 알려 주세요. 해당 연식의 차량 설명서를 우선해 주세요."
                         )
-                if "dpf" in topic["terms"]:
+                if "dpf" in topic["terms"] or not topic.get("url"):
                     return dict(kind="guide", answer=item["body"], sources=[])
                 return dict(
                     kind="guide",

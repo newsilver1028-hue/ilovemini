@@ -59,6 +59,9 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, path, apply, **kwargs):
+        if apply and (not getattr(settings, "ALLOW_DOCTOR_TEST_IMPORT", False)
+                      or settings.DATABASES["default"]["ENGINE"] != "django.db.backends.sqlite3"):
+            raise CommandError("테스트용 SQLite에서만 반입할 수 있습니다.")
         count = 0
         with open(path, encoding="utf-8-sig") as source:
             for i, line in enumerate(source, 1):

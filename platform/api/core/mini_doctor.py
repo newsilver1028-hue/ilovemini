@@ -97,7 +97,4 @@ class DoctorAnswer(APIView):
     throttle_scope = "cafe_search"
 
     def post(self, request):
-        q = request.data.get("question") if isinstance(request.data, dict) else None
-        if not isinstance(q, str) or not 2 <= len(q.strip()) <= 80 or PRIVATE.search(q):
-            return Response({"detail": "개인정보 없이 2~80자로 입력해 주세요."}, status=400)
-        return Response(answer(q.strip()), headers={"Cache-Control": "no-store"})
+        return Response({"detail": "미니박사에서 새 질문을 입력해 주세요."}, status=410)

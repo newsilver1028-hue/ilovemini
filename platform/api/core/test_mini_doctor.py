@@ -1,7 +1,8 @@
 import json
 import tempfile
 from django.core.management import call_command, CommandError
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from .mini_doctor import answer
 from rest_framework.test import APIClient
 from .models import DoctorPost, DoctorComment, DoctorTerm
 
@@ -11,6 +12,7 @@ ROW = dict(cafe_id=13071593, menu_id=81, article_id=123, approved=True,
                      dict(id=2, body="등록 목록을 비우고 다시 연결하니 해결됐어요.", evidence="resolved"),
                      dict(id=3, body="광고")])
 
+@override_settings(ALLOW_DOCTOR_TEST_IMPORT=True)
 class DoctorTests(TestCase):
     def ingest(self, *rows, apply=True):
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as f:
@@ -20,7 +22,7 @@ class DoctorTests(TestCase):
             call_command("import_mini_doctor", f.name, apply=apply)
 
     def ask(self, question="F56 블루투스가 안 돼요"):
-        return APIClient().post("/api/mini-doctor/answer/", {"question":question}, format="json").json()
+        return answer(question)
 
     def test_complete(self):
         self.ingest(ROW, ROW)
@@ -50,7 +52,18 @@ class DoctorTests(TestCase):
             with self.assertRaises(CommandError):
                 self.ingest(ROW,dict(ROW,**changed))
         self.assertFalse(DoctorPost.objects.exists())
-        self.assertIn("detail",self.ask("01012345678"))
+        self.assertEqual(APIClient().post("/api/mini-doctor/answer/", {"question":"블루투스"}).status_code, 410)
+
+    @override_settings(ALLOW_DOCTOR_TEST_IMPORT=False)
+    def test_import_disabled(self):
+        with self.assertRaises(CommandError):
+            self.ingest(ROW)
+
+    def test_guest_ignores_index(self):
+        self.ingest(ROW)
+        reply = APIClient().post("/api/v2/mini-assistant/guide/", {"question":"F56 블루투스가 안 돼요"}, format="json")
+        self.assertEqual(reply.status_code, 200)
+        self.assertNotIn("등록 목록", str(reply.json()))
 
     def test_legacy_never_bills(self):
         from unittest.mock import patch

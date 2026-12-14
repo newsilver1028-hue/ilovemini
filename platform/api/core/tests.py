@@ -19,56 +19,11 @@ User = get_user_model()
 
 
 class CafeSearchTests(TestCase):
-    def test_cafe_search_requires_server_credentials(self):
-        response = APIClient().get("/api/cafe/search/?q=미션")
-        self.assertEqual(response.status_code, 503)
-
-    @override_settings(NAVER_API_HUB_CLIENT_ID="test-id", NAVER_API_HUB_CLIENT_SECRET="test-secret")
-    def test_cafe_search_calls_naver_api_live_and_returns_links_without_persisting(self):
-        class FakeResponse:
-            def __enter__(self): return self
-            def __exit__(self, *args): return False
-            def read(self): return json.dumps({"total": 1, "items": [{
-                "title": "<b>MINI</b> 미션 정비", "description": "락업클러치 점검 내용",
-                "link": "https://cafe.naver.com/ilovemini/123", "cafename": "아이러브미니",
-                "cafeurl": "https://cafe.naver.com/ilovemini",
-            }]}).encode()
-        with patch("core.views.urlopen", return_value=FakeResponse()) as request:
-            response = APIClient().get("/api/cafe/search/?q=미션")
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data["items"][0]["title"], "MINI 미션 정비")
-        self.assertEqual(response.data["items"][0]["link"], "https://cafe.naver.com/ilovemini/123")
-        self.assertIn("아이러브미니", unquote(request.call_args.args[0].full_url))
-
-    def test_cafe_latest_requires_server_credentials(self):
-        response = APIClient().get("/api/cafe/latest/")
-        self.assertEqual(response.status_code, 503)
-
-    @override_settings(NAVER_API_HUB_CLIENT_ID="test-id", NAVER_API_HUB_CLIENT_SECRET="test-secret")
-    def test_cafe_latest_requests_date_order_filters_our_cafe_and_returns_at_most_ten(self):
-        rows = [{
-            "title": f"<b>MINI</b> 정비 소식 {i}", "description": "최신 공개글",
-            "link": f"https://cafe.naver.com/minilover/{i}", "cafename": "아이러브미니",
-            "cafeurl": "https://cafe.naver.com/minilover",
-        } for i in range(12)]
-        rows.insert(0, {"title": "다른 카페 글", "link": "https://cafe.naver.com/other/1",
-                        "cafename": "다른 카페", "cafeurl": "https://cafe.naver.com/other"})
-        class FakeResponse:
-            def __enter__(self): return self
-            def __exit__(self, *args): return False
-            def read(self): return json.dumps({"total": 99, "items": rows}).encode()
-        with patch("core.views.urlopen", return_value=FakeResponse()) as upstream:
-            response = APIClient().get("/api/cafe/latest/")
-        self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(len(response.data["items"]), 10)
-        self.assertTrue(all("/minilover/" in item["link"] for item in response.data["items"]))
-        self.assertEqual(response.data["items"][0]["title"], "MINI 정비 소식 0")
-        self.assertIn("sort=date", upstream.call_args.args[0].full_url)
-        self.assertIn("query=MINI", upstream.call_args.args[0].full_url)
-
-    def test_ai_cafe_answer_endpoint_is_removed(self):
-        response = APIClient().post("/api/cafe/answer/", {"q": "F56 미션"}, format="json")
-        self.assertEqual(response.status_code, 404)
+    def test_retired_routes(self):
+        with patch("urllib.request.urlopen") as remote:
+            for route in ("search", "latest"):
+                self.assertEqual(APIClient().get(f"/api/cafe/{route}/").status_code, 410)
+            remote.assert_not_called()
 
 
 class AttendanceCheckinTests(TestCase):

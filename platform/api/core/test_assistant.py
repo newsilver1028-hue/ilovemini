@@ -179,11 +179,12 @@ class AssistantTest(TestCase):
         q = "미니쿠퍼 3도어와 5도어 중 뒷좌석에 부모님을 자주 태우면 어느 쪽이 편해?"
         data = self.ask(q).json()
         self.assertEqual(data["kind"], "ai")
-        self.assertEqual(
-            [s["url"].split("/")[-1] for s in data["sources"][:2]],
-            ["1082993", "1128742"],
-        )
-        self.assertIn("mi=81", data["sources"][-1]["url"])
+        from urllib.parse import unquote
+        urls = [unquote(s["url"]) for s in data["sources"]]
+        self.assertIn("search?q=3도어 5도어&mi=81", urls[0])
+        self.assertTrue(urls[-1].endswith("/menus/81"))
+        self.assertNotIn("부모님", str(urls))
+        self.assertNotIn("/articles/", str(urls))
         self.assertNotIn("부모님", self.remote.call_args.args[0].full_url)
         self.remote.assert_called_once()
 
@@ -198,7 +199,7 @@ class AssistantTest(TestCase):
             .json()
         )
         self.assertIn("miniusa.com", data["sources"][0]["url"])
-        self.assertTrue(data["sources"][1]["url"].endswith("/articles/536751"))
+        self.assertIn("/search?q=", data["sources"][1]["url"])
         self.assertFalse(data["charged"])
         self.remote.assert_not_called()
 

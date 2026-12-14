@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 from .assistant_cafe import with_cafe
 from .assistant_guides import guide, roof_help, followup
 from .assistant_budget import enabled, quota, reserve, settle
-from .mini_doctor import PRIVATE, answer
+from .mini_doctor import PRIVATE
 from .models import LedgerEntry, Vehicle
 
 
@@ -227,10 +227,6 @@ class AssistantView(APIView):
         merged = followup(q, history)
         vehicle = guide_vehicle(car)
         reply = regular(q, car, merged) or guide(q, merged, vehicle)
-        if not reply:
-            match = answer(merged)
-            if match["kind"] != "insufficient":
-                reply = match
         charged = False
         if not reply:
             if not enabled(user):
@@ -311,9 +307,7 @@ class GuideView(APIView):
         q = q.strip()
         reply = regular(q, None) or guide(q, q, "")
         if not reply:
-            reply = answer(q)
-            if reply["kind"] == "insufficient":
-                reply = result(
+            reply = result(
                     "guest",
                     "공개 가이드에서 답변을 찾지 못했어요. 로그인하면 내 차량과 정비기록을 확인할 수 있어요.",
                 )
