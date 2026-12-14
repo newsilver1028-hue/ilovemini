@@ -1825,3 +1825,11 @@ class CafeQuestionAdmin(admin.ModelAdmin):
     def has_change_permission(self, request, obj=None):
         return False
     has_delete_permission = has_change_permission
+
+    def changelist_view(self, request, extra_context=None):
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        totals = self.get_queryset(request).aggregate(
+            started=Count('pk'), posted=Count('pk', filter=models.Q(status='posted')))
+        title = '미니박사 카페 질문 · 인증 시작 {started}건 · 게시 완료 {posted}건'.format(**totals)
+        return super().changelist_view(request, {**(extra_context or {}), 'title': title})
