@@ -1435,7 +1435,8 @@ class CafeQuestion(models.Model):
     created = models.DateTimeField("시작 시각", auto_now_add=True)
     status = models.CharField("처리 상태", max_length=16, choices=[
         ('auth','인증 대기'), ('ready','인증 완료'), ('sending','전송 중'),
-        ('posted','게시 완료'), ('failed','권한·인증 오류'), ('unknown','게시 확인 필요')])
+        ('posted','게시 완료'), ('failed','처리 실패'), ('unknown','게시 확인 필요')])
+    error_code = models.CharField("네이버 응답 코드", max_length=24, blank=True)
     article = models.CharField("게시글 번호", max_length=24, blank=True)
     fingerprint = models.CharField(max_length=64, blank=True)
 

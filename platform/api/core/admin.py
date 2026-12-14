@@ -1816,7 +1816,7 @@ from .models import CafeQuestion
 
 @admin.register(CafeQuestion)
 class CafeQuestionAdmin(admin.ModelAdmin):
-    list_display = ('created','status','article')
+    list_display = ('created','status','error_code','article')
     list_display_links = None
     list_filter = ('status','created')
     fields = readonly_fields = list_display

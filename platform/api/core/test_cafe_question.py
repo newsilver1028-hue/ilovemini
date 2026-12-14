@@ -82,3 +82,14 @@ class CafeTest(TestCase):
         self.assertNotIn(b'Exif',self.http.call_args.kwargs['files']['image'][1])
         self.assertEqual(self.publish(state,confirm=True).json()['status'],'unknown')
         self.http.assert_called_once()
+
+    def test_rejection_is_not_login_failure(self):
+        state=self.authenticate()
+        self.http.return_value.status_code=403
+        self.http.return_value.json.return_value={'errorCode':'028','errorMessage':'sensitive'}
+        result=self.publish(state,confirm=True).json()
+        self.assertIn('403/028',result['detail'])
+        self.assertNotIn('sensitive',str(result))
+        self.assertEqual(CafeQuestion.objects.get().error_code,'403/028')
+        self.assertEqual(self.publish(state,confirm=True).json()['status'],'failed')
+        self.http.assert_called_once()

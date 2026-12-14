@@ -47,7 +47,7 @@ def cafe_callback(state, code):
             pass
     if not ok and row:
         rows.update(status='failed', sealed='')
-    message = ('네이버 계정을 확인했습니다. 아직 게시되지 않았습니다. 앱으로 돌아가 등록을 눌러 주세요.'
+    message = ('네이버 계정을 확인했습니다. 아직 게시되지 않았습니다. 아이러브미니 앱으로 돌아가 ‘카페에 등록하기’를 눌러 글을 확인해 주세요.'
                if ok else '인증이 취소되었거나 만료되었습니다. 앱과 같은 네이버 계정으로 다시 연결해 주세요.')
     return HttpResponse('<meta charset="utf-8"><meta name="viewport" content="width=device-width">'
                         '<title>미니박사</title><main style="padding:2rem;line-height:1.7"><h2>아이러브미니</h2>'
@@ -68,6 +68,27 @@ def clean_photo(file):
         return output.getvalue()
 
 
+def failure(code):
+    reason = {
+        'AP001':'네이버에서 글 형식을 확인하지 못했습니다.',
+        'AP002':'네이버에서 게시판 접근을 제한했습니다.',
+        'AP003':'네이버가 해당 게시판의 작성 자격을 확인하지 못했습니다.',
+        'AP004':'네이버에서 이 게시판의 API 등록을 허용하지 않았습니다.',
+        'AP005':'스팸 보관함으로 이동했습니다. 다시 올리지 말고 운영자에게 확인해 주세요.',
+        'AP006':'카페를 찾지 못했습니다.',
+        'AP007':'네이버에서 카페 활동 정지 상태를 반환했습니다.',
+        'AP008':'네이버 계정 이용이 제한되었습니다.',
+        '0005':'카페에 가입한 네이버 계정인지 확인해 주세요.',
+        '024':'네이버 인증이 유효하지 않습니다. 다시 연결해 주세요.',
+        '028':'앱의 네이버 카페 글쓰기 API 설정을 운영자가 확인해야 합니다.',
+    }.get(code.split('/')[-1])
+    if not reason:
+        reason = {'401':'네이버 인증을 다시 진행해 주세요.',
+                  '429':'네이버 요청 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.'}.get(code[:3],
+                  '네이버가 앱의 글쓰기 요청을 거절했습니다. 초안을 복사해 카페에서 직접 작성할 수 있습니다.')
+    return f'{reason} ({code})'
+
+
 def send(token, title, body, photo):
     fields = {'subject':title,'content':html.escape(body).replace('\n','<br>')}
     # Naver expects URL-encoded UTF-8 inside the form. The outer
@@ -81,14 +102,24 @@ def send(token, title, body, photo):
                                  headers={'Authorization':'Bearer '+token},
                                  timeout=(4,12),allow_redirects=False)
         if 400 <= response.status_code < 500:
-            return 'failed',''
+            code = str(response.status_code)
+            try:
+                data = response.json()
+                message = data.get('message', {})
+                error = message.get('error', {}) if isinstance(message,dict) else {}
+                sub = str(data.get('errorCode') or (error.get('code') if isinstance(error,dict) else ''))
+                if re.fullmatch(r'[A-Z]{0,3}[0-9]{2,5}',sub):
+                    code += '/' + sub
+            except (ValueError, AttributeError):
+                pass
+            return ('unknown' if code.endswith('/AP005') else 'failed'), '', code
         message = response.json().get('message',{})
         number = str(message.get('result',{}).get('articleId',''))
         if response.status_code==200 and str(message.get('status'))=='200' and re.fullmatch('[1-9][0-9]{0,22}',number):
-            return 'posted',number
+            return 'posted',number,''
     except (requests.RequestException, ValueError, AttributeError, TypeError):
         pass
-    return 'unknown',''
+    return 'unknown','',''
 
 
 class CafeLimit(UserRateThrottle):
@@ -154,15 +185,15 @@ class CafeQuestionView(APIView):
                     return Response({'detail':'네이버 앱 설정이 필요합니다.'},status=503)
                 state='mdc_'+secrets.token_urlsafe(32)
                 CafeQuestion.objects.update_or_create(pk=key,member=user,defaults={
-                    'state_hash':digest(state),'sealed':'','status':'auth','expires':now+timedelta(minutes=10)})
+                    'state_hash':digest(state),'error_code':'','sealed':'','status':'auth','expires':now+timedelta(minutes=10)})
                 query=urlencode(dict(response_type='code',client_id=settings.NAVER_CLIENT_ID,
                                      redirect_uri=settings.NAVER_REDIRECT_URI,state=state))
                 return Response({'status':'auth','state':state,'url':'https://nid.naver.com/oauth2.0/authorize?'+query})
             state=data.get('state','')
             if not row or not state or row.state_hash!=digest(state) or row.expires<=now:
-                return Response({'status':'failed'})
+                return Response({'status':'failed','detail':'인증 시간이 지났거나 다른 인증 요청이 시작됐습니다. 다시 연결해 주세요.'})
             if action=='status' or row.status!='ready':
-                return Response({'status':row.status})
+                return Response({'status':row.status,'detail':failure(row.error_code) if row.error_code else ''})
             fp=salted_hmac('doctor.post',str(user.pk)+'|'+title+'|'+body,algorithm='sha256').hexdigest()
             previous=rows.filter(fingerprint=fp,status__in=['posted','sending','unknown'],expires__gte=now).first()
             if previous:
@@ -170,13 +201,13 @@ class CafeQuestionView(APIView):
             try:
                 token=box(state).decrypt(row.sealed.encode(),ttl=600).decode()
             except InvalidToken:
-                return Response({'status':'failed'})
+                return Response({'status':'failed','detail':'인증 시간이 지났거나 다른 인증 요청이 시작됐습니다. 다시 연결해 주세요.'})
             row.status='sending'
             row.fingerprint=fp
             row.expires=now+timedelta(hours=24)
             row.sealed=''
             row.state_hash=None
             row.save()
-        status,article=send(token,title,body,photo)
-        CafeQuestion.objects.filter(pk=key).update(status=status,article=article)
-        return Response({'status':status,'article':article})
+        status,article,code=send(token,title,body,photo)
+        CafeQuestion.objects.filter(pk=key).update(status=status,article=article,error_code=code)
+        return Response({'status':status,'article':article,'detail':failure(code) if code else ''})
