@@ -1,7 +1,7 @@
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Sum
+from .operations_metrics import balances
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -47,16 +47,20 @@ def settlement_view(request, site):
             row.updated_by = request.user
             row.save()
         return redirect(request.path)
-    due = rows.filter(state=S.DUE).aggregate(amount=Sum("labor")+Sum("filters"))["amount"] or 0
-    expected = rows.filter(state=S.OPEN).aggregate(amount=Sum("labor")+Sum("filters"))["amount"] or 0
+    totals = balances(rows)
     state = request.GET.get("state","")
     if state in S.values:
         rows = rows.filter(state=state)
+    ordering = ("-pk",)
+    if state == "open":
+        ordering = ("booking__scheduled_at", "pk")
+    elif state == "due":
+        ordering = ("completed_at", "pk")
     request.current_app = site.name
     return render(request,"core/package_settlements.html",{
-        **site.each_context(request),"title":"오일·필터 선결제 정산","due":due,"expected":expected,
+        **site.each_context(request),"title":"오일·필터 선결제 정산",**totals,
         "states":S.choices,"state":state if state in S.values else "",
-        "page":Paginator(rows.select_related("partner","booking","booking__vehicle").order_by("-pk"),30).get_page(request.GET.get("page"))
+        "page":Paginator(rows.select_related("partner","booking","booking__vehicle").order_by(*ordering),30).get_page(request.GET.get("page"))
     })
 
 
@@ -67,10 +71,11 @@ def upcoming(request):
     shops = staff_partners(request, booking=True)
     if not shops.exists():
         raise PermissionDenied
-    rows = Entry.objects.filter(partner_id__in=shops,state="open")
-    total = rows.aggregate(amount=Sum("labor")+Sum("filters"))["amount"] or 0
-    latest = rows.filter(booking__isnull=False).select_related("booking","partner").order_by("-pk")[:3]
-    return JsonResponse({"expected":total,"recent":[
+    rows = Entry.objects.filter(partner_id__in=shops)
+    now = timezone.now()
+    latest = rows.filter(state="open", booking__scheduled_at__gte=now).select_related(
+        "booking","partner").order_by("booking__scheduled_at","pk")[:5]
+    return JsonResponse({**balances(rows),"recent":[
         {"shop":str(row.partner),"time":timezone.localtime(row.booking.scheduled_at).strftime("%m.%d %H:%M"),
          "name":row.booking.service_type,"total":row.total,"booking":row.booking_id}
         for row in latest]})

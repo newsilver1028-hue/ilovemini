@@ -13,6 +13,12 @@
 {% block content_title %}<h1>업체 예약</h1>{% endblock %}
 
 {% block content %}
+{% if attention_title %}
+<div class="partner-booking-list-heading">
+  <h2>{{ attention_title }} · {{ cl.result_count }}건</h2>
+  <p>예약 상태와 실제 입고 여부를 함께 확인하세요. <a href="{% url 'partner_admin:core_partnerbooking_changelist' %}">예약 달력으로 돌아가기</a></p>
+</div>
+{% else %}
 <section class="partner-calendar" aria-labelledby="partner-calendar-title">
   <div class="partner-calendar-heading">
     <div>
@@ -68,5 +74,6 @@
   <h2 id="partner-booking-list-title">전체 예약 목록</h2>
   <p>상태별로 검색하고 예약 상세를 확인할 수 있습니다.</p>
 </div>
+{% endif %}
 {{ block.super }}
 {% endblock %}

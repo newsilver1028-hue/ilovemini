@@ -15,6 +15,7 @@
 <p>포함 항목은 다시 청구하지 마세요. 추가 작업은 고객이 동의한 별도 견적으로 접수하세요.</p>
 <div class="ledger"><strong>작업 전 정산 예정</strong><strong>{{ expected|comma }}원</strong></div>
 <div class="ledger"><strong>작업 완료 · 입금 대기</strong><strong>{{ due|comma }}원</strong></div>
+{% if held %}<p><a href="?state=review">정산 보류 {{ held }}건</a> · 작업 전 본사에 결제 상태를 확인해 주세요.</p>{% endif %}
 <nav><a href="?" {% if not state %}aria-current="page"{% endif %}>전체</a>{% for key,label in states %}<a href="?state={{ key }}" {% if state == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 {% for row in page %}
 <article class="ledger">

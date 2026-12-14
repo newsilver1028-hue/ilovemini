@@ -177,3 +177,38 @@ class PackageTests(TestCase):
                     requested_at=t,service_type="QA",status=status)
         for key in ("past","overdue"):
             self.assertEqual(self.client.get(url+key).context["cl"].result_count,1)
+
+    def test_operations_links_match_orders(self):
+        from django.contrib.auth import get_user_model
+        self.prepare()
+        reconcile(self.ref,self.payment)
+        self.client.force_login(get_user_model().objects.create_superuser(username="operations"))
+        self.assertContains(self.client.get("/admin/"),"66,000원")
+        for key,shop in [('quiet',self.other),('busy',self.partner),('no_rate',self.other)]:
+            page = self.client.get("/admin/core/partner/?segment="+key)
+            self.assertEqual(list(page.context["cl"].queryset),[shop])
+        url = "/admin/core/oilorder/?booking__prepaid_settlement__state__exact="
+        self.assertContains(self.client.get(url+"open"),self.ref)
+        self.assertNotContains(self.client.get(url+"due"),self.ref)
+        reconcile(self.ref,self.payment|{"status":"PARTIAL_CANCELLED"})
+        self.assertContains(self.client.get(url+"review"),self.ref)
+        self.assertNotContains(self.client.get("/admin/"),"66,000원")
+
+    def test_partner_queue_scope_and_order(self):
+        from datetime import timedelta
+        for n in [1,2,3,4,5,6,-60,7]:
+            shop = self.other if n==7 else self.partner
+            b = PartnerBooking.objects.create(partner=shop,customer=self.owner,
+                scheduled_at=self.start+timedelta(days=n),service_type=str(n),status="confirmed")
+            Entry.objects.create(partner=shop,booking=b,reference=str(n),labor=100)
+        for shop in (self.partner,self.other):
+            for state in ("review","due"):
+                Entry.objects.create(partner=shop,reference=state,labor=300,filters=30,state=state)
+        live = self.client.get(reverse("partner_admin:package-upcoming")).json()
+        self.assertEqual([x["name"] for x in live["recent"]],list("12345"))
+        self.assertEqual((live["pending_count"],live["expected"],live["due"],live["held"]),(7,700,330,1))
+        self.assertContains(self.client.get(reverse("partner_admin:index")),"예약 시간이 지난 확정 건 1건")
+        page = self.client.get(reverse("partner_admin:core_partnerbooking_changelist")+"?attention=past")
+        self.assertContains(page,"예약 달력으로 돌아가기")
+        self.assertEqual(page.context["cl"].result_count,1)
+        self.assertContains(self.client.get(self.url),"정산 보류 1건")

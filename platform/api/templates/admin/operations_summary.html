@@ -7,5 +7,18 @@
 <h3>확인할 업무</h3>
 <p><a href="{% url 'admin:core_partnerbooking_changelist' %}?attention=overdue">24시간 이상 미응답 예약 {{ overdue }}건</a> · <a href="{% url 'admin:core_partnerbooking_changelist' %}?attention=past">예약 시간이 지난 확정 건 {{ unrecorded }}건</a></p>
 <p style="color:var(--body-quiet-color)">결제액은 업체가 등록한 인증 정비 기준입니다. 포인트는 환급·조정을 포함한 전체 증가/차감입니다.</p>
+{% load partner_format %}
+{% url 'admin:core_partner_changelist' as shops %}
+{% url 'admin:core_oilorder_changelist' as orders %}
+<h3>활성 업체 · 최근 30일</h3>
+<p><a href="{{ shops }}?segment=busy">신규 예약·접수 있음 {{ busy }}곳</a>　<a href="{{ shops }}?segment=quiet">신규 예약·접수 없음 {{ quiet }}곳</a>　<a href="{{ shops }}?segment=no_rate">현재 승인된 오일 상품 없음 {{ no_rate }}곳</a></p>
+<h3>선결제 주문 · 전체 기간</h3>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:10px">
+<a style="padding:14px;background:var(--darkened-bg)" href="{{ orders }}?booking__prepaid_settlement__state__exact=open">작업 대기 {{ pending_count }}건<br><strong>{{ expected|comma }}원</strong></a>
+<a style="padding:14px;background:var(--darkened-bg)" href="{{ orders }}?booking__prepaid_settlement__state__exact=due">업체 입금 확인 대기 {{ due_count }}건<br><strong>{{ due|comma }}원</strong></a>
+<a style="padding:14px;background:var(--darkened-bg)" href="{{ orders }}?status__exact=review">결제·환불 검토<br><strong>{{ review }}건</strong></a>
+<a style="padding:14px;background:var(--darkened-bg)" href="{{ orders }}?booking__prepaid_settlement__state__exact=review">정산 보류<br><strong>{{ held }}건</strong></a>
+</div>
+<p>정산액은 약정 공임과 필터비 합계입니다. 입금 확인은 업체가 기록하며, 검토와 보류 건은 중복될 수 있습니다.</p>
 </section>
 {% endif %}

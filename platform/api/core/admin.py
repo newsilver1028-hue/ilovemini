@@ -587,12 +587,14 @@ class PartnerImageAdmin(AdminCalendarMixin, admin.ModelAdmin):
     fields = ("partner", "upload", "caption", "display_order")
 
 
+from .operations_metrics import BookingAttentionFilter, ShopSegment
+
 @admin.register(Partner)
 class PartnerAdmin(AdminCalendarMixin, admin.ModelAdmin):
     form = PartnerAdminForm
     list_display = ("name", "branch_label", "region", "is_active", "is_sponsored", "display_order")
     list_editable = ("is_active", "is_sponsored", "display_order")
-    list_filter = ("is_active", "is_sponsored", "region")
+    list_filter = (ShopSegment, "is_active", "is_sponsored", "region")
     search_fields = ("name", "branch_label", "region", "description", "address")
     save_on_top = True
     inlines = (PartnerImageInline, OfferInline)
@@ -664,21 +666,6 @@ class PartnerBookingStatusFilter(admin.SimpleListFilter):
 
     def queryset(self, request, queryset):
         return queryset.filter(status=self.value()) if self.value() else queryset
-
-
-class BookingAttentionFilter(admin.SimpleListFilter):
-    title = "확인할 업무"
-    parameter_name = "attention"
-
-    def lookups(self, request, model_admin):
-        return (("overdue", "24시간 이상 미응답"), ("past", "예약 시간이 지난 확정 건"))
-
-    def queryset(self, request, queryset):
-        if self.value() == "overdue":
-            return queryset.filter(status="requested", requested_at__lt=timezone.now()-timedelta(hours=24))
-        if self.value() == "past":
-            return queryset.filter(status="confirmed", scheduled_at__lt=timezone.now())
-        return queryset
 
 
 @admin.register(PartnerBooking)
@@ -1703,7 +1690,7 @@ class OilOrderAdmin(admin.ModelAdmin):
     readonly_fields = tuple(field.name for field in OilOrder._meta.fields if field.name != "status") + ("payment_label","settlement_label")
     list_display = ("reference","partner","scheduled_at","price","payment_label","settlement_label")
     list_select_related = ("partner","booking__prepaid_settlement")
-    list_filter = (OilStateFilter, "partner")
+    list_filter = (OilStateFilter, "booking__prepaid_settlement__state", "partner")
 
     @admin.display(description="결제 상태")
     def payment_label(self, obj):

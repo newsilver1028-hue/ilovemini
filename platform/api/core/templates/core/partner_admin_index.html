@@ -14,22 +14,39 @@
     {% if partner_dashboard.can_manage_work %}<div class="workshop-header-actions"><a id="oil-total" class="workshop-queue-open" href="{% url 'partner_admin:package-settlements' %}">선결제 정산 · 예정 {{ partner_dashboard.prepaid_expected|comma }}원</a><a class="workshop-queue-open" href="{{ kakao_channel_settings_url }}">카카오톡 채널 설정</a><a class="workshop-primary-action" href="{% url 'partner_admin:core_partnerworkorder_add' %}">＋ 정비 접수</a></div>{% endif %}
   </header>
   {% if partner_dashboard.can_manage_work %}
+  {% if partner_dashboard.past_confirmed %}<aside class="workshop-schedule-warning"><a href="{% url 'partner_admin:core_partnerbooking_changelist' %}?attention=past">예약 시간이 지난 확정 건 {{ partner_dashboard.past_confirmed }}건 · 입고 여부 확인</a></aside>{% endif %}
+  <div id="oil-links" style="display:flex;flex-wrap:wrap;gap:16px;margin:12px 0">
+    <a href="{% url 'partner_admin:package-settlements' %}?state=open">작업 대기</a>
+    <a href="{% url 'partner_admin:package-settlements' %}?state=due">입금 확인 대기</a>
+    <a href="{% url 'partner_admin:package-settlements' %}?state=review">정산 보류</a>
+  </div>
   <aside class="workshop-schedule-warning" id="oil-recent" hidden aria-live="polite" style="display:none;overflow-wrap:anywhere"></aside>
   <script>
   (()=>{
     const panel=document.getElementById('oil-recent'),total=document.getElementById('oil-total');
+    const links=document.querySelectorAll('#oil-links a');
+    function stale(){
+      previous='';
+      panel.hidden=false;panel.style.display='block';
+      panel.textContent='선결제 현황 갱신 실패 · 정산 목록에서 확인해 주세요.';
+      total.textContent='선결제 정산 목록';
+      ['작업 대기','입금 확인 대기','정산 보류'].forEach((text,i)=>links[i].textContent=text);
+    }
     let previous='',loading=false;
     async function refresh(){
       if(document.hidden||loading)return;
       loading=true;
       try{
         const r=await fetch("{% url 'partner_admin:package-upcoming' %}",{cache:'no-store'});
-        if(!r.ok||r.redirected){panel.style.display='none';previous='';return}
+        if(!r.ok||r.redirected){stale();return}
         const data=await r.json(),snapshot=JSON.stringify(data);
         if(snapshot===previous)return;
         previous=snapshot;
         total.textContent='선결제 정산 · 예정 '+data.expected.toLocaleString('ko-KR')+'원';
-        panel.replaceChildren();
+        links[0].textContent='작업 대기 전체 '+data.pending_count+'건';
+        links[1].textContent='입금 확인 대기 '+data.due_count+'건 · '+data.due.toLocaleString('ko-KR')+'원';
+        links[2].textContent='정산 보류 '+data.held+'건';
+        panel.replaceChildren('다가오는 선결제 예약 · 최대 5건');
         panel.hidden=!data.recent.length;
         panel.style.display=data.recent.length?'block':'none';
         for(const row of data.recent){
@@ -38,7 +55,7 @@
           link.textContent=['선결제 예약',row.shop,row.time,row.name,'정산 예정 '+row.total.toLocaleString('ko-KR')+'원'].join(' · ');
           link.style.display='block';panel.append(link);
         }
-      }catch{previous='';panel.style.display='none'}
+      }catch{stale()}
       finally{loading=false}
     }
     refresh();setInterval(refresh,30000);document.addEventListener('visibilitychange',refresh);

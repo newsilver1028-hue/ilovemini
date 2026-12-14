@@ -228,6 +228,7 @@ class PartnerAdminSite(AdminSite):
         from .models import PartnerPackageSettlement
         upcoming = PartnerPackageSettlement.objects.filter(partner_id__in=partner_ids,state="open")
         context["partner_dashboard"] = {
+            "past_confirmed": bookings.filter(status="confirmed",scheduled_at__lt=timezone.now()).count(),
             "prepaid_expected": upcoming.aggregate(amount=Sum("labor")+Sum("filters"))["amount"] or 0,
             "can_manage_work": can_manage_work,
             "can_verify_records": can_verify_records,
@@ -705,6 +706,8 @@ class PartnerQuoteShareAdmin(admin.ModelAdmin):
         queryset.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
 
 
+from .operations_metrics import BookingAttentionFilter
+
 class PartnerBookingStatusFilter(admin.SimpleListFilter):
     title = "예약 상태"
     parameter_name = "status"
@@ -764,7 +767,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
     change_list_template = "admin/core/partnerbooking/change_list.html"
     change_form_template = "admin/core/partnerbooking/change_form.html"
     list_display = ("booking_time", "vehicle_plate", "contact_phone_display", "vehicle_model", "service_label", "duration_label", "schedule_conflict_label", "status_label")
-    list_filter = (PartnerBookingStatusFilter,)
+    list_filter = (PartnerBookingStatusFilter, BookingAttentionFilter)
     search_fields = ("vehicle__model_name", "vehicle__plate_number", "contact_phone", "service_type")
     list_select_related = ("vehicle", "partner")
     date_hierarchy = None
@@ -885,6 +888,12 @@ class PartnerBookingAdmin(admin.ModelAdmin):
     def changelist_view(self, request, extra_context=None):
         extra_context = extra_context or {}
         extra_context["title"] = "업체 예약"
+        attention = request.GET.get("attention")
+        if attention in ("past", "overdue"):
+            extra_context["attention_title"] = (
+                "예약 시간이 지난 확정 건" if attention == "past" else "24시간 이상 미응답"
+            )
+            return super().changelist_view(request, extra_context=extra_context)
         today = timezone.localdate()
         year = request.GET.get("scheduled_at__year", "")
         month_number = request.GET.get("scheduled_at__month", "")
