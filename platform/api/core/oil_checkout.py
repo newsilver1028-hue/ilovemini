@@ -96,13 +96,22 @@ def notify(booking):
 @transaction.atomic
 def reconcile(ref, payment):
     order = OilOrder.objects.select_for_update().get(reference=ref)
-    if order.status in ("cancelled","review"):
+    if order.status == "cancelled":
         return order.status
     if (payment.get("id") != ref or payment.get("storeId") != os.environ["PORTONE_STORE_ID"]):
         raise ValueError("payment identity mismatch")
     status = payment["status"]
-    if status not in ("PAID","CANCELLED","PARTIAL_CANCELLED","CANCEL_PENDING"):
+    # A late full cancellation supersedes a partial refund. Stale paid
+    # events cannot reopen an order already under review.
+    if order.status == "review" and status != "CANCELLED":
         return order.status
+    if status == "FAILED":
+        if order.status == "waiting":
+            order.status = "failed"
+            order.save(update_fields=["status"])
+        return order.current_status
+    if status not in ("PAID","CANCELLED","PARTIAL_CANCELLED","CANCEL_PENDING"):
+        return order.current_status
     shop = Partner.objects.select_for_update().get(pk=order.partner_id)
     amount = payment.get("amount") or {}
     channel = payment.get("channel") or {}
@@ -130,11 +139,13 @@ def reconcile(ref, payment):
     if order.booking_id and order.status != "paid":
         booking = PartnerBooking.objects.select_for_update().get(pk=order.booking_id)
         entry = Entry.objects.select_for_update().get(booking=booking)
-        if order.status == "cancelled" and booking.status == "confirmed" and entry.state == "open":
+        if order.status == "cancelled" and booking.status == "confirmed" and entry.state in ("open","review") and not entry.completed_at and not entry.received_at:
             booking.status = "cancelled"
             booking.cancellation_reason = "포트원 결제 취소"
             booking.save(update_fields=["status","cancellation_reason","updated_at"])
             entry.state = "void"
+            from .push import send_booking_cancel_notification
+            transaction.on_commit(lambda: send_booking_cancel_notification(booking), robust=True)
         else:
             order.status = "review"
             entry.state = "review"

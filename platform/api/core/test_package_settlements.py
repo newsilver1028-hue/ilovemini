@@ -121,3 +121,59 @@ class PackageTests(TestCase):
         self.assertEqual(Entry.objects.get().state,"due")
         reconcile(self.ref,self.payment|{"status":"PARTIAL_CANCELLED"})
         self.assertEqual(Entry.objects.get().state,"review")
+
+    def test_partial_then_full_before_completion(self):
+        self.prepare()
+        reconcile(self.ref,self.payment)
+        self.assertEqual(reconcile(self.ref,self.payment|{"status":"PARTIAL_CANCELLED"}),"review")
+        booking=PartnerBooking.objects.get()
+        self.api.force_authenticate(self.worker)
+        path=f"/api/bookings/{booking.pk}/"
+        self.assertFalse(self.api.get(path).json()["prepaid"]["can_complete"])
+        self.assertEqual(self.api.post(path+"respond/",{"status":"completed"}).status_code,409)
+        self.assertEqual(self.client.post(self.url,{"action":"due","id":Entry.objects.get().pk}).status_code,409)
+        self.assertEqual(reconcile(self.ref,self.payment|{"status":"CANCELLED"}),"cancelled")
+        self.assertEqual(Entry.objects.get().state,"void")
+        self.assertEqual(self.api.get(path).json()["status"],"cancelled")
+        self.assertTrue(is_slot_available(self.partner,self.start,60)[0])
+
+    def test_completed_refund_stays_held(self):
+        self.prepare()
+        reconcile(self.ref,self.payment)
+        self.client.post(self.url,{"action":"due","id":Entry.objects.get().pk})
+        for state in ["PARTIAL_CANCELLED","CANCELLED"]:
+            self.assertEqual(reconcile(self.ref,self.payment|{"status":state}),"review")
+        self.assertEqual(PartnerBooking.objects.get().status,"completed")
+        self.assertEqual(Entry.objects.get().state,"review")
+
+    def test_expired_failed_and_filters(self):
+        from datetime import timedelta
+        from django.contrib.auth import get_user_model
+        self.prepare()
+        self.client.force_login(get_user_model().objects.create_superuser(username="qa-operator"))
+        orders="/admin/core/oilorder/"
+        OilOrder.objects.update(expires=timezone.now()-timedelta(minutes=2))
+        self.assertContains(self.client.get(orders+"?status__exact=expired"),self.ref)
+        self.assertNotContains(self.client.get(orders+"?status__exact=waiting"),self.ref)
+        self.assertEqual(reconcile(self.ref,self.payment|{"status":"FAILED"}),"failed")
+        self.assertContains(self.client.get(orders+"?status__exact=failed"),self.ref)
+        self.assertFalse(Entry.objects.exists())
+        self.assertFalse(PartnerBooking.objects.exists())
+
+    def test_admin_rates_and_overdue_filter(self):
+        from datetime import timedelta
+        from django.contrib.auth import get_user_model
+        self.client.force_login(get_user_model().objects.create_superuser(username="qa-operator"))
+        form=dict(name="테스트",terms="테스트",partner=self.partner.pk,price=50000,labor=44000,filters=22000)
+        r=self.client.post("/admin/core/oilpackage/add/",form)
+        self.assertContains(r,"정산 예정액 66,000원")
+        self.assertNotContains(r,"oil_package_positive_margin")
+        self.assertEqual(OilPackage.objects.count(),1)
+        url="/admin/core/partnerbooking/?attention="
+        for status in ("requested","confirmed"):
+            for days in (-2,2):
+                t=timezone.now()+timedelta(days=days)
+                PartnerBooking.objects.create(partner=self.partner,customer=self.owner,scheduled_at=t,
+                    requested_at=t,service_type="QA",status=status)
+        for key in ("past","overdue"):
+            self.assertEqual(self.client.get(url+key).context["cl"].result_count,1)

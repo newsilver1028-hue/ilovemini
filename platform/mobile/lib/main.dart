@@ -3761,6 +3761,12 @@ class _PartnerToolButton extends StatelessWidget {
       );
 }
 
+bool _canFinishBooking(Map<String, dynamic> row) {
+  if (row['status'] != 'confirmed') return false;
+  final payment = row['prepaid'];
+  return payment == null || (payment['can_complete'] ?? (payment['state'] == '작업 대기')) == true;
+}
+
 class PartnerBookingCalendarPage extends StatefulWidget {
   const PartnerBookingCalendarPage({required this.api, super.key});
   final ApiClient api;
@@ -3771,7 +3777,18 @@ class PartnerBookingCalendarPage extends StatefulWidget {
 }
 
 class _PartnerBookingCalendarPageState
-    extends State<PartnerBookingCalendarPage> {
+    extends State<PartnerBookingCalendarPage> with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (mounted && state == AppLifecycleState.resumed) setState(reload);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
   late Future<List<Map<String, dynamic>>> future;
   late DateTime month;
   late DateTime selectedDay;
@@ -3779,6 +3796,7 @@ class _PartnerBookingCalendarPageState
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     final today = DateTime.now();
     month = DateTime(today.year, today.month);
     selectedDay = DateTime(today.year, today.month, today.day);
@@ -3805,6 +3823,7 @@ class _PartnerBookingCalendarPageState
       await action();
       if (mounted) setState(reload);
     } catch (error) {
+      if (mounted) setState(reload);
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(error.toString().replaceFirst('Exception: ', '')),
@@ -4026,7 +4045,7 @@ class _PartnerBookingCalendarPageState
                       child: const Text('예약 확정')),
                 ]),
               ],
-              if (status == 'confirmed') ...[
+              if (_canFinishBooking(row)) ...[
                 const SizedBox(height: 8),
                 Wrap(
                     alignment: WrapAlignment.end,
@@ -7207,7 +7226,18 @@ class BookingListSection extends StatefulWidget {
   State<BookingListSection> createState() => _BookingListSectionState();
 }
 
-class _BookingListSectionState extends State<BookingListSection> {
+class _BookingListSectionState extends State<BookingListSection> with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (mounted && state == AppLifecycleState.resumed) setState(reload);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
   late Future<List<Map<String, dynamic>>> future;
   void reload() {
     future = widget.api.list('bookings');
@@ -7216,6 +7246,7 @@ class _BookingListSectionState extends State<BookingListSection> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     reload();
   }
 
@@ -7228,6 +7259,7 @@ class _BookingListSectionState extends State<BookingListSection> {
         });
       }
     } catch (e) {
+      if (mounted) setState(reload);
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
             content: Text(e.toString().replaceFirst('Exception: ', ''))));
@@ -7324,7 +7356,7 @@ class _BookingListSectionState extends State<BookingListSection> {
                                                 status: 'confirmed')),
                                         child: const Text('예약 확정')),
                                   ]),
-                            if (manager && status == 'confirmed')
+                            if (manager && _canFinishBooking(row))
                               Align(
                                   alignment: Alignment.centerRight,
                                   child: TextButton.icon(
@@ -7337,7 +7369,7 @@ class _BookingListSectionState extends State<BookingListSection> {
                                       label: const Text('작업 완료 처리'))),
                             if (manager &&
                                 row['can_verify_records'] == true &&
-                                status == 'confirmed' &&
+                                _canFinishBooking(row) &&
                                 (row['vehicle_plate_number'] ?? '')
                                     .toString()
                                     .isNotEmpty)

@@ -666,13 +666,28 @@ class PartnerBookingStatusFilter(admin.SimpleListFilter):
         return queryset.filter(status=self.value()) if self.value() else queryset
 
 
+class BookingAttentionFilter(admin.SimpleListFilter):
+    title = "확인할 업무"
+    parameter_name = "attention"
+
+    def lookups(self, request, model_admin):
+        return (("overdue", "24시간 이상 미응답"), ("past", "예약 시간이 지난 확정 건"))
+
+    def queryset(self, request, queryset):
+        if self.value() == "overdue":
+            return queryset.filter(status="requested", requested_at__lt=timezone.now()-timedelta(hours=24))
+        if self.value() == "past":
+            return queryset.filter(status="confirmed", scheduled_at__lt=timezone.now())
+        return queryset
+
+
 @admin.register(PartnerBooking)
 class PartnerBookingAdmin(AdminCalendarMixin, admin.ModelAdmin):
     """Central operator view; partner staff remain scoped to their own bookings."""
     list_display = (
         "booking_details", "status",
     )
-    list_filter = (PartnerBookingStatusFilter, "partner")
+    list_filter = (PartnerBookingStatusFilter, BookingAttentionFilter, "partner")
     search_fields = (
         "partner__name", "partner__branch_label", "vehicle__plate_number",
         "vehicle__model_name", "contact_phone", "service_type",
@@ -875,7 +890,9 @@ class PartnerBookingAdmin(AdminCalendarMixin, admin.ModelAdmin):
         return False
 
     def save_model(self, request, obj, form, change):
-        previous_status = PartnerBooking.objects.filter(pk=obj.pk).values_list("status", flat=True).first() if change else None
+        previous_status = PartnerBooking.objects.select_for_update().filter(pk=obj.pk).values_list("status", flat=True).first() if change else None
+        if change and obj.status == "completed" and getattr(getattr(obj,"prepaid_settlement",None),"state",None) in ("void","review"):
+            raise PermissionDenied("결제 상태를 먼저 확인하세요.")
         allowed = {
             PartnerBooking.Status.REQUESTED: {PartnerBooking.Status.CONFIRMED, PartnerBooking.Status.REJECTED},
             PartnerBooking.Status.CONFIRMED: {PartnerBooking.Status.COMPLETED},
@@ -1625,9 +1642,35 @@ class AssistantUsageAdmin(AdminCalendarMixin, admin.ModelAdmin):
 from .models import OilOrder, OilPackage
 
 
+class OilRateForm(forms.ModelForm):
+    class Meta:
+        model = OilPackage
+        fields = "__all__"
+
+    def clean(self):
+        data = super().clean()
+        if data.get("labor") == 0:
+            self.add_error("labor", "공임은 1원 이상 입력하세요.")
+        elif all(k in data for k in ("price","labor","filters")):
+            total = data["labor"] + data["filters"]
+            if total > data["price"]:
+                self.add_error("price", f"업체 정산 예정액 {total:,}원이 고객 결제액보다 큽니다. 금액을 확인하세요.")
+        return data
+
+
 @admin.register(OilPackage)
 class OilPackageAdmin(admin.ModelAdmin):
-    list_display = ("partner", "name", "price", "labor", "filters", "active")
+    form = OilRateForm
+    list_display = ("partner", "name", "price", "labor", "filters", "settlement_total", "active")
+    search_fields = ("name","partner__name")
+
+    @admin.display(description="정산 예정액")
+    def settlement_total(self, obj):
+        return f"{obj.labor + obj.filters:,}원"
+
+    class Media:
+        js = ("core/oil-rate-preview.js",)
+
     list_filter = ("active", "partner")
     def has_module_permission(self, request):
         return request.user.is_superuser
@@ -1640,11 +1683,40 @@ class OilPackageAdmin(admin.ModelAdmin):
     has_add_permission = has_module_permission
 
 
+class OilStateFilter(admin.SimpleListFilter):
+    title = "결제 상태"
+    parameter_name = "status__exact"
+
+    def lookups(self, request, model_admin):
+        return [*OilOrder._meta.get_field("status").choices, ("expired","결제 만료")]
+
+    def queryset(self, request, queryset):
+        if self.value() == "expired":
+            return queryset.filter(status="waiting",expires__lte=timezone.now())
+        if self.value() == "waiting":
+            return queryset.filter(status="waiting",expires__gt=timezone.now())
+        return queryset.filter(status=self.value()) if self.value() else queryset
+
+
 @admin.register(OilOrder)
 class OilOrderAdmin(admin.ModelAdmin):
-    readonly_fields = tuple(field.name for field in OilOrder._meta.fields)
-    list_display = ("reference", "partner", "scheduled_at", "price", "labor", "filters", "status")
-    list_filter = ("status", "partner")
+    readonly_fields = tuple(field.name for field in OilOrder._meta.fields if field.name != "status") + ("payment_label","settlement_label")
+    list_display = ("reference","partner","scheduled_at","price","payment_label","settlement_label")
+    list_select_related = ("partner","booking__prepaid_settlement")
+    list_filter = (OilStateFilter, "partner")
+
+    @admin.display(description="결제 상태")
+    def payment_label(self, obj):
+        return obj.status_label
+
+    @admin.display(description="업체 정산")
+    def settlement_label(self, obj):
+        entry = getattr(obj.booking,"prepaid_settlement",None)
+        return f"{entry.get_state_display()} · {entry.total:,}원" if entry else "—"
+
+    def changelist_view(self, request, extra_context=None):
+        return super().changelist_view(request, {**(extra_context or {}),"title":"포트원 선결제 주문 및 정산"})
+
     search_fields = ("reference",)
     ordering = ("-id",)
     def has_add_permission(self, request):

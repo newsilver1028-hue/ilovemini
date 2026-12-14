@@ -211,7 +211,8 @@ class PartnerBookingSerializer(serializers.ModelSerializer):
         row = getattr(obj, "prepaid_settlement", None)
         if not row:
             return None
-        result = {"state":row.get_state_display()}
+        result = {"state":row.get_state_display(), "state_code":row.state,
+                  "can_complete":row.state == "open" and obj.status == "confirmed"}
         if self.get_can_manage(obj):
             result.update(settlement_krw=row.total, labor=row.labor, filters=row.filters)
         return result

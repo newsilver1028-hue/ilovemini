@@ -64,6 +64,10 @@ class PartnerWorkOrderForm(forms.ModelForm):
                 raise forms.ValidationError("이 작업지시가 다른 화면에서 변경되었습니다. 새로고침 후 변경 내용을 확인하고 다시 저장해 주세요.")
         booking = data.get("booking")
         partner = data.get("partner") or getattr(self.instance, "partner", None)
+        if booking and data.get("status") == PartnerWorkOrder.Status.COMPLETED:
+            locked = PartnerBooking.objects.select_for_update().get(pk=booking.pk)
+            locked.status = "completed"
+            locked.check_prepaid_completion()
         if booking and partner and booking.partner_id != partner.pk:
             self.add_error("booking", "선택한 예약과 협력업체가 일치하지 않습니다.")
         customer, partner_vehicle = data.get("customer"), data.get("partner_vehicle")

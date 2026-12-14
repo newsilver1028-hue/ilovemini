@@ -8,6 +8,8 @@
 {% csrf_token %}
 {% if order.status == 'paid' %}<strong>결제 및 예약 확정</strong><p>앱의 MY에서 예약을 확인하세요. 포함 항목은 현장에서 다시 결제하지 마세요.</p>
 {% elif order.status == 'cancelled' %}결제가 취소되었습니다.
+{% elif order.status == 'failed' %}결제에 실패했습니다. 앱에서 예약 시간을 다시 선택해 주세요.
+{% elif order.current_status == 'expired' %}결제 시간이 만료되었습니다. 이미 결제했다면 다시 결제하지 말고 판매처에 확인하세요.
 {% elif order.status == 'review' %}판매처 확인이 필요합니다. 다시 결제하지 마세요.
 {% elif options or returned %}
 <p role="status">결제 승인 후 예약이 확정됩니다. 이미 결제했다면 결과를 확인하세요.</p>
@@ -22,7 +24,7 @@ async function check(){
   try{
     const r=await fetch(location.pathname,{method:"POST",headers:{"X-CSRFToken":document.querySelector("[name=csrfmiddlewaretoken]").value}})
     const data=await r.json()
-    if(['paid','review','cancelled'].includes(data.state)){location.replace(location.pathname);return}
+    if(['paid','review','cancelled','failed','expired'].includes(data.state)){location.replace(location.pathname);return}
   }catch{}
   message.textContent='승인을 확인하지 못했습니다. 결제했다면 다시 결제하지 말고 잠시 후 결과를 확인하세요.'
   button.disabled=false

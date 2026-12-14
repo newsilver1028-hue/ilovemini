@@ -1197,6 +1197,9 @@ class PartnerBookingViewSet(viewsets.ModelViewSet):
         if not PartnerStaff.objects.filter(user=request.user, partner=booking.partner,
                 is_active=True, can_manage_bookings=True, partner__is_active=True).exists():
             return Response({"detail": "이 업체의 예약 관리 권한이 없습니다."}, status=status.HTTP_403_FORBIDDEN)
+        prepaid = getattr(booking,"prepaid_settlement",None)
+        if prepaid and prepaid.state != "open":
+            return Response({"detail":"선결제 상태가 변경되었습니다. 예약과 정산 내역을 확인하세요."},status=409)
         outcome = request.data.get("status")
         if booking.status == PartnerBooking.Status.REQUESTED:
             allowed = (PartnerBooking.Status.CONFIRMED, PartnerBooking.Status.REJECTED)

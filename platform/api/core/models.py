@@ -473,6 +473,16 @@ class PartnerAccessRequest(models.Model):
 
 
 class PartnerBooking(models.Model):
+    def check_prepaid_completion(self):
+        from django.core.exceptions import ValidationError
+        if self.pk and self.status == "completed" and PartnerPackageSettlement.objects.filter(
+                booking_id=self.pk, state__in=("review","void")).exists():
+            raise ValidationError("정산이 보류되거나 취소된 예약입니다. 결제 상태를 먼저 확인하세요.")
+
+    def clean(self):
+        super().clean()
+        self.check_prepaid_completion()
+
     class Status(models.TextChoices):
         REQUESTED = "requested", "접수 대기"
         CONFIRMED = "confirmed", "예약 확정"
@@ -1368,9 +1378,19 @@ class OilOrder(models.Model):
     filters = models.PositiveIntegerField()
     expires = models.DateTimeField()
     status = models.CharField(max_length=16, default="waiting", choices=[
-        ("waiting","결제 대기"), ("paid","결제 완료"), ("review","환불·결제 확인 필요"), ("cancelled","결제 취소")])
+        ("waiting","결제 대기"), ("failed","결제 실패"), ("paid","결제 완료"), ("review","환불·결제 확인 필요"), ("cancelled","결제 취소")])
     booking = models.OneToOneField(PartnerBooking, on_delete=models.SET_NULL, null=True, related_name="oil_order")
     created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def current_status(self):
+        if self.status == "waiting" and self.expires <= timezone.now():
+            return "expired"
+        return self.status
+
+    @property
+    def status_label(self):
+        return "결제 만료" if self.current_status == "expired" else self.get_status_display()
 
     class Meta:
         verbose_name = verbose_name_plural = "포트원 선결제 주문"
