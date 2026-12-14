@@ -11,7 +11,7 @@
       <h1 id="workshop-title">정비 운영</h1>
       <p>{{ partner_dashboard.today|date:"Y년 n월 j일" }} 업무와 차량 입고부터 출고까지 한곳에서 관리합니다.</p>
     </div>
-    {% if partner_dashboard.can_manage_work %}<div class="workshop-header-actions"><a class="workshop-queue-open" href="{{ kakao_channel_settings_url }}">카카오톡 채널 설정</a><a class="workshop-primary-action" href="{% url 'partner_admin:core_partnerworkorder_add' %}">＋ 정비 접수</a></div>{% endif %}
+    {% if partner_dashboard.can_manage_work %}<div class="workshop-header-actions"><a class="workshop-queue-open" href="{% url 'partner_admin:package-settlements' %}">선결제 정산</a><a class="workshop-queue-open" href="{{ kakao_channel_settings_url }}">카카오톡 채널 설정</a><a class="workshop-primary-action" href="{% url 'partner_admin:core_partnerworkorder_add' %}">＋ 정비 접수</a></div>{% endif %}
   </header>
 
   {% if partner_dashboard.can_manage_work and partner_dashboard.partners_without_weekly_hours %}

@@ -1302,3 +1302,28 @@ class AssistantCall(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=["member","request_id"], name="assistant_once")]
         indexes = [models.Index(fields=["member","day"], name="assistant_member_day")]
+
+
+class PartnerPackageSettlement(models.Model):
+    class State(models.TextChoices):
+        OPEN = "open", "작업 대기"
+        DUE = "due", "입금 대기"
+        RECEIVED = "received", "입금 확인"
+        VOID = "void", "취소"
+
+    partner = models.ForeignKey(Partner, on_delete=models.PROTECT)
+    reference = models.CharField("판매처 주문번호", max_length=64)
+    labor = models.PositiveIntegerField("약정 공임(원)")
+    filters = models.PositiveIntegerField("업체 부담 필터 정산액(원)", default=0)
+    state = models.CharField(max_length=12, choices=State.choices, default=State.OPEN)
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True)
+    received_at = models.DateTimeField(null=True)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+
+    @property
+    def total(self):
+        return self.labor + self.filters
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["partner", "reference"], name="unique_shop_package_ref")]

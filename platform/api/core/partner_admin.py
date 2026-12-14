@@ -130,7 +130,9 @@ class PartnerAdminSite(AdminSite):
         return app_list
 
     def get_urls(self):
+        from .package_settlements import settlement_view
         return [
+            path("package-settlements/", self.admin_view(settlement_view), {"site": self}, name="package-settlements"),
             path(
                 "work-orders/<int:work_order_id>/quote/",
                 self.admin_view(self.print_work_order_document),
