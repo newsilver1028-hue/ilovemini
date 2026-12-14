@@ -13,6 +13,7 @@ from rest_framework.throttling import UserRateThrottle, SimpleRateThrottle
 from rest_framework.views import APIView
 
 from .assistant_cafe import with_cafe
+from .assistant_guides import guide, roof_help, followup
 from .assistant_budget import enabled, quota, reserve, settle
 from .mini_doctor import PRIVATE, answer
 from .models import LedgerEntry, Vehicle
@@ -67,7 +68,13 @@ def safe_car(car):
     return f"MINI {code} {car.model_year or ''}".strip()
 
 
-def regular(q, car):
+def guide_vehicle(car):
+    if not car:
+        return ""
+    return f"{car.generation} {car.model_name} {car.model_year or ''}"
+
+
+def regular(q, car, merged=None):
     flat = re.sub(r"\s+", "", q.lower())
     if re.search(
         "브레이크가안|제동불|제동이안|화재|연기가|시동꺼|시동이꺼|오일압력|과열|빨간경고|주행해도|운전해도|핸들이안",
@@ -77,9 +84,7 @@ def regular(q, car):
             "safety",
             "채팅으로 주행 가능 여부를 판단할 수 없어요. 차량 경고 안내를 우선하고 안전한 곳에서 긴급출동이나 전문 점검을 요청해 주세요.",
         )
-    from .assistant_guides import roof_help
-
-    roof = roof_help(flat)
+    roof = roof_help(merged or q, guide_vehicle(car))
     if roof:
         return roof
     if re.search("정비이력|정비기록|최근정비|마지막정비|차계부|최근에.*정비", flat):
@@ -219,24 +224,13 @@ class AssistantView(APIView):
                     {"detail": "대화가 만료되었습니다. 새 대화를 시작해 주세요."},
                     status=409,
                 )
-        merged = q
-        if (
-            history
-            and len(q) < 60
-            and re.search(
-                "그럼|그건|후진|접이|접히|각도|열선|안나|찬바람|소음|어떻게|왜|얼마", q
-            )
-        ):
-            merged = history[-1][0] + " " + q
-        reply = regular(q, car)
+        merged = followup(q, history)
+        vehicle = guide_vehicle(car)
+        reply = regular(q, car, merged) or guide(q, merged, vehicle)
         if not reply:
             match = answer(merged)
             if match["kind"] != "insufficient":
                 reply = match
-        if not reply:
-            from .assistant_guides import guide
-
-            reply = guide(q, merged, safe_car(car))
         charged = False
         if not reply:
             if not enabled(user):
@@ -280,10 +274,18 @@ class AssistantView(APIView):
                 if reply["kind"] in ("ai", "guide", "clarify")
                 else ""
             )
-            history = (history + [[q[:180], previous]])[-2:]
+            history = (
+                history
+                + [
+                    [
+                        (merged if reply["kind"] in ("guide", "clarify") else q)[:180],
+                        previous,
+                    ]
+                ]
+            )[-2:]
         return Response(
             {
-                **with_cafe(reply, merged),
+                **with_cafe(reply, merged, vehicle),
                 **quota(user),
                 "charged": charged,
                 "context": signing.dumps(history, salt=salt),
@@ -300,7 +302,6 @@ class GuideView(APIView):
     throttle_classes = [NetworkLimit]
 
     def post(self, request):
-        from .assistant_guides import guide
 
         q = request.data.get("question") if isinstance(request.data, dict) else None
         if not isinstance(q, str) or not 2 <= len(q.strip()) <= 500 or private(q):

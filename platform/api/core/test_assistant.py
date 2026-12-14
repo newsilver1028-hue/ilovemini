@@ -164,9 +164,12 @@ class AssistantTest(TestCase):
             r = self.ask(q).json()
             self.assertIn("운행하지", r["answer"])
             self.assertFalse(r["charged"])
-            for choice, term in zip(r["choices"], ["칸막이", "전압"]):
-                self.assertIn(term, self.ask(q + " " + choice).json()["answer"])
-            self.assertEqual(len(r["choices"]), 2)
+            self.assertEqual(r["choices"], ["R52", "R57", "F57", "F67"])
+            self.assertNotIn("miniusa.com", str(r["sources"]))
+            selected = self.ask("F57", context=r["context"]).json()
+            self.assertIn("칸막이", selected["answer"])
+            self.assertIn("전압", selected["answer"])
+            self.assertIn("F57", selected["sources"][0]["title"])
             self.assertNotIn(
                 "지붕", self.ask("컨버터블 트렁크 안열림").json()["answer"]
             )
@@ -189,7 +192,7 @@ class AssistantTest(TestCase):
             APIClient()
             .post(
                 URL.replace("turn", "guide"),
-                {"question": "미니쿠퍼 컨버터블 열리다가 안열려"},
+                {"question": "미니쿠퍼 F57 컨버터블 열리다가 안열려"},
                 format="json",
             )
             .json()
@@ -197,4 +200,100 @@ class AssistantTest(TestCase):
         self.assertIn("miniusa.com", data["sources"][0]["url"])
         self.assertTrue(data["sources"][1]["url"].endswith("/articles/536751"))
         self.assertFalse(data["charged"])
+        self.remote.assert_not_called()
+
+    def guest(self, q):
+        return (
+            APIClient()
+            .post(URL.replace("turn", "guide"), {"question": q}, format="json")
+            .json()
+        )
+
+    def test_heater_choices_and_text(self):
+        start = self.ask("히터").json()
+        self.assertEqual(len(start["choices"]), 3)
+        for q, expected in zip(start["choices"], ["온풍", "좌우", "풍량"]):
+            for d in [
+                self.ask(q, context=start["context"]).json(),
+                self.guest("히터 " + q),
+                self.guest(q),
+            ]:
+                self.assertIn(expected, d["answer"])
+                self.assertFalse(d["charged"])
+                self.assertIn("히터", str(d["sources"]))
+        self.assertEqual(self.ask("히터 찬바람 과열 경고").json()["kind"], "safety")
+        self.remote.assert_not_called()
+
+    def test_roof_manual_scope(self):
+        for code, part in [
+            ("R52", "2006_Owners"),
+            ("R57", "r575859"),
+            ("F57", "F57_SOP"),
+            ("F67", "MY25_MINI_F67"),
+        ]:
+            for q in [
+                code + " 컨버터블 앞부분만 열렸어요",
+                "컨버터블 열리다가 안열려 " + code,
+                code.lower() + " 소프트탑이 반쯤 멈췄어요",
+            ]:
+                d = self.guest(q)
+                self.assertIn(part, d["sources"][0]["url"])
+                self.assertIn(code, d["answer"])
+                if code != "F57":
+                    self.assertNotIn("536751", str(d))
+        self.assertIn("R57", self.guest("2세대 컨버터블 열리다 멈춤")["answer"])
+        for q in [
+            "2018년식 F57 컨버터블 안열려",
+            "R57 F67 소프트탑 멈춤",
+            "R56 사이드미러 후진",
+            "F67 DPF",
+            "F57 사이드미러 후진",
+            "2세대 사이드미러 각도",
+            "F56 2017년식 사이드미러 후진",
+        ]:
+            self.assertNotIn("miniusa.com", str(self.guest(q)), q)
+        self.remote.assert_not_called()
+
+    def test_selected_generation(self):
+        car = Vehicle.objects.create(
+            model_name="MINI 컨버터블", generation="R57", plate_number="12가3456"
+        )
+        VehicleOwnership.objects.create(vehicle=car, user=self.user)
+        first = self.ask("컨버터블 안열려", vehicle_id=car.id).json()
+        self.assertIn("R57", first["answer"])
+        second = self.ask(
+            "지붕 전체가 접히다 멈췄어요", vehicle_id=car.id, context=first["context"]
+        ).json()
+        self.assertIn("R57", second["answer"])
+        conflict = self.ask("F57 컨버터블 안열려", vehicle_id=car.id).json()
+        self.assertNotIn("miniusa.com", str(conflict))
+        self.assertIn(
+            "좌우",
+            self.ask(
+                "히터 한쪽만 따뜻해요", vehicle_id=car.id, context=second["context"]
+            ).json()["answer"],
+        )
+        self.remote.assert_not_called()
+
+    def test_mirror_followup_requires_matching_vehicle(self):
+        r = self.ask("사이드미러 후진 연동").json()
+        self.assertNotIn("miniusa.com", str(r))
+        a = self.ask("F56 2022년식", context=r["context"]).json()
+        self.assertIn("F55_F56", str(a["sources"]))
+        self.assertNotIn(
+            "miniusa.com", str(self.ask("R57", context=r["context"]).json())
+        )
+        self.remote.assert_not_called()
+
+    def test_registered_year_prevents_wrong_manual(self):
+        car = Vehicle.objects.create(
+            model_name="MINI",
+            generation="F57",
+            model_year=2018,
+            plate_number="12가3456",
+        )
+        VehicleOwnership.objects.create(vehicle=car, user=self.user)
+        d = self.ask("컨버터블 열리다 멈췄어요", vehicle_id=car.id).json()
+        self.assertNotIn("miniusa.com", str(d))
+        self.assertIn("연식", d["answer"])
         self.remote.assert_not_called()

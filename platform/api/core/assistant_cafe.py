@@ -31,7 +31,7 @@ TOPICS = [
 KEYWORDS = "엔진오일 냉각수 배터리 타이어 브레이크 에어컨 누유 누수 경고등 시동 진동 블루투스 카플레이 블랙박스 선루프 뒷좌석 트렁크 루프랙 주차 중고차 컨버터블 컨트리맨 클럽맨 3도어 5도어 F55 F56 F57 R56".split()
 
 
-def with_cafe(reply, question):
+def with_cafe(reply, question, vehicle=""):
     if reply["kind"] in (
         "ledger",
         "consent",
@@ -46,7 +46,15 @@ def with_cafe(reply, question):
     keyword, posts = next(
         ((k, p) for pattern, k, p in TOPICS if re.search(pattern, text)), (None, [])
     )
+    if not keyword and re.search("찬바람만|한쪽만따뜻|바람이약", text):
+        keyword = "히터"
     keyword = keyword or next((k for k in KEYWORDS if k.lower() in text), None)
+    if keyword == "컨버터블 탑" and not any(
+        "F57" in s.get("title", "") for s in reply.get("sources", [])
+    ):
+        posts = []
+    if keyword == "와이퍼" and "클럽맨" not in text and "클럽맨" not in vehicle:
+        posts = []
     sources = list(reply.get("sources") or [])
     known = {str(s.get("id") or s.get("url", "").split("/")[-1]) for s in sources}
     for number, title in posts:
