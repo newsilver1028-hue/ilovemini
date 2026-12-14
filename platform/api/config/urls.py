@@ -1,3 +1,4 @@
+from core.mini_doctor import DoctorAnswer
 from core.phase_one_views import RecommendationViewSet, EstimateViewSet
 from core.season_views import SeasonBannerView
 from core.app_views import AppContentView, ShoppingSearchView, MemberPreferenceView, MemberOverviewView, PassportPreviewView, RecordCorrectionView, ResolveCorrectionView, CompleteCorrectionView
@@ -77,6 +78,7 @@ urlpatterns = [
     path("api/auth/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
     path("api/me/grade/", MemberGradeView.as_view(), name="member_grade"),
     path("api/health/", HealthView.as_view(), name="health"),
+    path("api/mini-doctor/answer/", DoctorAnswer.as_view()),
     path("api/cafe/search/", CafeSearchView.as_view(), name="cafe_search"),
     path("api/cafe/latest/", CafeLatestView.as_view(), name="cafe_latest"),
     path("api/auth/naver/start/", NaverStartView.as_view(), name="naver_start"),

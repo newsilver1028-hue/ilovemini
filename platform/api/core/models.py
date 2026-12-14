@@ -1250,3 +1250,29 @@ class AppRuntimeSettings(models.Model):
         verbose_name = '앱 연동 설정'
         verbose_name_plural = '앱 연동 설정'
     def __str__(self): return '앱 자동 갱신·데모 표시 설정'
+
+
+class DoctorPost(models.Model):
+    article_id = models.PositiveBigIntegerField(primary_key=True)
+    title = models.CharField(max_length=240)
+    body = models.TextField()
+    resolution = models.TextField(blank=True)
+    updated = models.DateTimeField(auto_now=True)
+
+
+class DoctorComment(models.Model):
+    post = models.ForeignKey(DoctorPost, on_delete=models.CASCADE, related_name="comments")
+    comment_id = models.PositiveBigIntegerField()
+    body = models.TextField()
+    evidence = models.CharField(max_length=12, choices=[
+        ("resolved", "작성자 해결 확인"), ("opinion", "회원 의견"), ("ignore", "답변에서 제외")
+    ])
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["post", "comment_id"], name="doctor_comment_key")]
+
+
+class DoctorTerm(models.Model):
+    post = models.ForeignKey(DoctorPost, on_delete=models.CASCADE, related_name="terms")
+    term = models.CharField(max_length=32, db_index=True)
+    weight = models.PositiveSmallIntegerField()
