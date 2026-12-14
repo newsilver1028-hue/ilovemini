@@ -1732,13 +1732,82 @@ class OilOrderAdmin(admin.ModelAdmin):
 
 from .models import DoctorReview
 
+class DoctorQueueFilter(admin.SimpleListFilter):
+    title = '접수 상태'
+    parameter_name = 'queue'
+
+    def lookups(self, request, model_admin):
+        return [('open','미해결 · 검토 대기'), ('done','미해결 · 검토 완료'), ('solved','해결 평가')]
+
+    def queryset(self, request, queryset):
+        if self.value() == 'solved':
+            return queryset.filter(helpful=True)
+        if self.value() in ('open','done'):
+            return queryset.filter(helpful=False, done=self.value() == 'done')
+        return queryset
+
+
 @admin.register(DoctorReview)
 class DoctorReviewAdmin(admin.ModelAdmin):
-    list_display = ('created', 'question', 'kind', 'helpful', 'done')
-    list_filter = ('done', 'helpful', 'kind')
+    change_list_template = 'admin/doctor_reviews.html'
+    list_display = ('created', 'state_label', 'shared_question', 'answer_type', 'memo')
+    list_display_links = ('created','shared_question')
+    list_filter = (DoctorQueueFilter, 'kind')
     search_fields = ('question', 'memo')
-    fields = ('created', 'question', 'kind', 'helpful', 'done', 'memo')
+    fields = ('created', 'state_label', 'shared_question', 'answer_type', 'done', 'memo')
     readonly_fields = fields[:4]
-    ordering = ('done', 'helpful', '-created')
+    ordering = ('helpful', 'done', '-created')
+
+    def get_fields(self, request, obj=None):
+        return self.readonly_fields if obj and obj.helpful else self.fields
+
     def has_add_permission(self, request):
         return False
+
+    @admin.display(description='접수 상태')
+    def state_label(self, obj):
+        if obj.helpful:
+            return '해결 평가'
+        return '미해결 · 검토 완료' if obj.done else '미해결 · 검토 대기'
+
+    @admin.display(description='공유한 질문')
+    def shared_question(self, obj):
+        return '질문 비공유' if obj.helpful else obj.question
+
+    @admin.display(description='답변 유형')
+    def answer_type(self, obj):
+        return {'ai':'AI 상담', 'clarify':'추가 질문', 'guide':'사용 가이드',
+                'ledger':'정비 기록', 'safety':'안전 안내', 'quote':'견적 안내',
+                'offline':'상담 미지원', 'unavailable':'응답 실패', 'limit':'한도 도달'}.get(obj.kind, obj.kind)
+
+    def changelist_view(self, request, extra_context=None):
+        if not self.has_view_or_change_permission(request):
+            raise PermissionDenied
+        data = self.get_queryset(request).aggregate(
+            pending=Count('pk',filter=models.Q(helpful=False,done=False)),
+            reviewed=Count('pk',filter=models.Q(helpful=False,done=True)),
+            solved=Count('pk',filter=models.Q(helpful=True)))
+        return super().changelist_view(request, {**(extra_context or {}), **data,
+            'title':'미니박사 미해결 신고와 답변 평가'})
+
+    def get_urls(self):
+        return [path('check/', self.admin_site.admin_view(self.check_flow),
+                     name='core_doctorreview_check')] + super().get_urls()
+
+    def check_flow(self, request):
+        from django.views.decorators.http import require_POST
+        from .doctor_check import run_check
+        if not request.user.is_superuser:
+            raise PermissionDenied
+
+        @require_POST
+        def check(req):
+            try:
+                rows = run_check(req, self)
+            except ValueError:
+                messages.error(req, '점검 실패 · 앱 응답이나 접수 내역을 확인하세요. 잠시 후 다시 시도해 주세요.')
+            else:
+                messages.success(req, '연동 점검 통과 · ' + ' / '.join(rows) +
+                                 ' · 중복 접수 없음 · 테스트 기록 0건 유지')
+            return HttpResponseRedirect(reverse('admin:core_doctorreview_changelist'))
+        return check(request)
