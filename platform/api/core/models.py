@@ -1284,7 +1284,7 @@ class AssistantMonth(models.Model):
     alert_krw = models.PositiveIntegerField(default=0)
 
     class Meta:
-        verbose_name = "미니비서 월 사용액"
+        verbose_name = "미니박사 월 사용액"
         verbose_name_plural = verbose_name
 
 
