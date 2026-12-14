@@ -1593,3 +1593,30 @@ from .models import ServiceEstimate, MaintenanceRecommendation
 from .phase_one_admin import EstimateAdmin, RecommendationAdmin
 admin.site.register(ServiceEstimate, EstimateAdmin)
 admin.site.register(MaintenanceRecommendation, RecommendationAdmin)
+
+
+from .models import AssistantMonth, AssistantCall
+from .assistant_budget import fx
+
+
+@admin.register(AssistantMonth)
+class AssistantUsageAdmin(AdminCalendarMixin, admin.ModelAdmin):
+    list_display = ("month", "cost_krw", "alert_krw", "pending")
+
+    @admin.display(description="환산 원화 (예약 포함)")
+    def cost_krw(self, obj):
+        return f"{obj.micro_usd * fx() / 1000000:,.2f}" if fx() else "단가 확인 필요"
+
+    @admin.display(description="정산 확인 필요")
+    def pending(self, obj):
+        return AssistantCall.objects.filter(day__year=obj.month.year, day__month=obj.month.month,
+                                            status__in=["reserved","uncertain"]).count()
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

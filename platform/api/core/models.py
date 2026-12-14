@@ -1276,3 +1276,29 @@ class DoctorTerm(models.Model):
     post = models.ForeignKey(DoctorPost, on_delete=models.CASCADE, related_name="terms")
     term = models.CharField(max_length=32, db_index=True)
     weight = models.PositiveSmallIntegerField()
+
+
+class AssistantMonth(models.Model):
+    month = models.DateField(primary_key=True)
+    micro_usd = models.PositiveBigIntegerField(default=0)
+    alert_krw = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = "미니비서 월 사용액"
+        verbose_name_plural = verbose_name
+
+
+class AssistantCall(models.Model):
+    # Accounting only. Never store the prompt, answer, device ID or IP here.
+    member = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    request_id = models.UUIDField()
+    day = models.DateField()
+    started = models.DateTimeField(auto_now_add=True)
+    micro_usd = models.PositiveIntegerField(default=550)
+    status = models.CharField(max_length=16, default="reserved")
+    input_tokens = models.PositiveIntegerField(default=0)
+    output_tokens = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["member","request_id"], name="assistant_once")]
+        indexes = [models.Index(fields=["member","day"], name="assistant_member_day")]

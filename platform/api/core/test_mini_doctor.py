@@ -52,14 +52,9 @@ class DoctorTests(TestCase):
         self.assertFalse(DoctorPost.objects.exists())
         self.assertIn("detail",self.ask("01012345678"))
 
-    def test_optional_summary(self):
-        import io
+    def test_legacy_never_bills(self):
         from unittest.mock import patch
         self.ingest(ROW)
         with patch.dict("os.environ", MINI_DOCTOR_OPENAI_KEY="fake", MINI_DOCTOR_MODEL="test"), patch("urllib.request.urlopen") as api:
-            for ref, expected in [("[1]",True),("[9]",False)]:
-                api.return_value=io.BytesIO(json.dumps({"status":"completed","output":[{"type":"message","content":[
-                    {"type":"output_text","text":"회원은 재등록으로 해결했습니다. "+ref}]}]}).encode())
-                self.assertEqual(self.ask().get("generated",False),expected)
-            api.side_effect=TimeoutError()
-            self.assertIn("등록 목록",self.ask()["answer"])
+            self.assertEqual(self.ask()["kind"],"resolved")
+            api.assert_not_called()
