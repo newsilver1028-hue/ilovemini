@@ -68,6 +68,19 @@ class AssistantTest(TestCase):
             format="json",
         )
 
+    def test_tire_prompt_and_choices(self):
+        self.api.force_authenticate(self.other)
+        first = self.ask("타이어").json()
+        self.assertEqual(first["kind"], "clarify")
+        self.assertIn("권장 공기압", first["answer"])
+        self.assertEqual(self.ask("교체 시기", context=first["context"]).json()["kind"], "guide")
+        url = URL.replace("turn", "guide")
+        for choice in first["choices"]:
+            data = APIClient().post(url, {"question": "타이어 " + choice}, format="json").json()
+            self.assertEqual(data["kind"], "guide")
+            self.assertFalse(data["charged"])
+        self.remote.assert_not_called()
+
     def test_public(self):
         self.assertEqual(APIClient().post(URL, {}, format="json").status_code, 401)
         reply = APIClient().post(

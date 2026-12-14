@@ -122,6 +122,10 @@ def followup(q, history):
     t = compact(q)
     prev = history[-1][0]
     old = compact(prev)
+    if re.search("타이어|타이야|공기압|tpms", old) and re.fullmatch(
+        r"(공기압|경고등|교체|교환|규격|사이즈|마모|펑크|수명|몇psi)(시기|주기|언제|는|요|인가요|가떠요|얼마|얼마야)*[?.!]*", t
+    ):
+        return "타이어 " + q
     if re.search(HEAT_TERMS, t) or re.search(
         "사이드미러|백미러|와이퍼|트렁크|dpf|엔진오일|에어컨|타이어", t
     ):
