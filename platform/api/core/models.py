@@ -1395,3 +1395,33 @@ class OilOrder(models.Model):
     class Meta:
         verbose_name = verbose_name_plural = "포트원 선결제 주문"
         indexes = [models.Index(fields=["partner","status","expires"],name="oil_holds")]
+
+class DoctorNote(models.Model):
+    token = models.UUIDField(primary_key=True)
+    member = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    vehicle = models.ForeignKey(Vehicle, null=True, on_delete=models.CASCADE)
+    question = models.CharField(max_length=500)
+    answer = models.TextField()
+    kind = models.CharField(max_length=32)
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created']
+
+
+class DoctorReview(models.Model):
+    token = models.UUIDField(primary_key=True)
+    member = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    question = models.CharField("공유한 질문", max_length=500, blank=True)
+    helpful = models.BooleanField("해결됨")
+    kind = models.CharField("답변 유형", max_length=32)
+    done = models.BooleanField("검토 완료", default=False)
+    memo = models.CharField("운영 메모", max_length=500, blank=True)
+    created = models.DateTimeField("접수일", auto_now_add=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "미니박사 미답변·평가"
+        ordering = ['-created']
+
+    def __str__(self):
+        return self.question[:55] or '답변 평가'

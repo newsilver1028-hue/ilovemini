@@ -16,6 +16,7 @@ from .assistant_cafe import with_cafe
 from .assistant_guides import guide, roof_help, followup
 from .assistant_budget import enabled, quota, reserve, settle
 from .mini_doctor import PRIVATE
+from .doctor_notes import ticket, part_history
 from .models import LedgerEntry, Vehicle
 
 
@@ -84,6 +85,21 @@ def regular(q, car, merged=None):
             "safety",
             "채팅으로 주행 가능 여부를 판단할 수 없어요. 차량 경고 안내를 우선하고 안전한 곳에서 긴급출동이나 전문 점검을 요청해 주세요.",
         )
+    prompts = {
+        "경고등": ("계기판에 표시된 색상과 문구를 그대로 적어 주세요. 차량 안내를 우선하고 주행 가능 여부는 전문 점검을 통해 확인하세요.", ["빨간 경고등", "타이어 공기압", "오일 압력"]),
+        "배터리": ("시동 문제인지 교체 기록을 찾는지 알려 주세요.", ["시동이 안 걸려요", "배터리 기록", "교체 비용"]),
+        "브레이크": ("제동에 이상이 있으면 주행을 계속하지 말고 긴급출동을 요청하세요. 무엇을 확인할까요?", ["제동이 안 돼요", "브레이크 기록", "교체 비용"]),
+        "냉각수": ("계기판 경고 문구가 있나요? 과열이나 연기가 있다면 긴급출동을 요청하세요.", ["과열", "냉각수 기록", "점검 비용"]),
+        "에어컨": ("어떤 증상인가요?", ["찬바람이 안 나와요", "에어컨 필터 기록", "점검 비용"]),
+        "진동·소음": ("증상이 처음 생긴 시점과 발생 조건을 알려 주세요.", ["정차 중 진동", "주행 중 소음", "점검 비용"]),
+    }
+    if flat in prompts:
+        return result("clarify", *prompts[flat])
+    record = part_history(flat, car, safe_car(car))
+    if record:
+        return result("ledger", record)
+    if flat == "부품별기록":
+        return result("clarify", "어떤 부품의 기록을 볼까요?", ["엔진오일 기록","타이어 기록","브레이크 기록","배터리 기록","와이퍼 기록","냉각수 기록","에어컨 필터 기록"])
     roof = roof_help(merged or q, guide_vehicle(car))
     if roof:
         return roof
@@ -282,6 +298,7 @@ class AssistantView(APIView):
         return Response(
             {
                 **with_cafe(reply, merged, vehicle),
+                **ticket(user, car, q, reply),
                 **quota(user),
                 "charged": charged,
                 "context": signing.dumps(history, salt=salt),

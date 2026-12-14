@@ -68,6 +68,40 @@ class AssistantTest(TestCase):
             format="json",
         )
 
+    def test_notes_and_feedback(self):
+        from .models import DoctorReview, DoctorNote
+        url = URL.replace('turn','notes')
+        data = self.ask('와이퍼').json()
+        token = data['note_token']
+        self.assertFalse(DoctorNote.objects.exists())
+        for action in ('save','save','solved','report'):
+            self.assertEqual(self.api.post(url,dict(token=token,action=action)).status_code,200)
+            if action=='solved':
+                self.assertEqual(DoctorReview.objects.get().question,'')
+        self.assertEqual(DoctorReview.objects.get().question,'와이퍼')
+        self.assertEqual(DoctorNote.objects.count(),1)
+        saved = self.api.get(url).json()['notes'][0]
+        self.api.force_authenticate(self.other)
+        self.assertEqual(self.api.get(url).json()['notes'],[])
+        self.assertEqual(self.api.post(url,dict(token=token,action='save')).status_code,403)
+        self.api.delete(url+'?token='+saved['token'])
+        self.assertTrue(DoctorNote.objects.exists())
+        self.api.force_authenticate(self.user)
+        self.api.delete(url+'?token='+saved['token'])
+        self.assertFalse(DoctorNote.objects.exists())
+
+    def test_part_lookup(self):
+        car=Vehicle.objects.create(model_name='MINI',generation='F56',plate_number='12가3456',current_odometer_km=24000)
+        VehicleOwnership.objects.create(vehicle=car,user=self.user)
+        LedgerEntry.objects.create(vehicle=car,kind='service',line_items=[{'name':'엔진 오일'}],odometer_km=21000)
+        LedgerEntry.objects.create(vehicle=car,kind='service',description='와이퍼',odometer_km=23000)
+        d=self.ask('엔진오일 언제 갈았어?',vehicle_id=car.pk).json()
+        self.assertIn('3,000km',d['answer'])
+        self.assertIn('F56',d['answer'])
+        self.assertIn('없어요',self.ask('배터리 기록',vehicle_id=car.pk).json()['answer'])
+        self.assertEqual(self.ask('경고등').json()['kind'],'clarify')
+        self.remote.assert_not_called()
+
     def test_tire_prompt_and_choices(self):
         self.api.force_authenticate(self.other)
         first = self.ask("타이어").json()

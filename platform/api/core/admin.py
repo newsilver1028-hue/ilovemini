@@ -1729,3 +1729,16 @@ class OilOrderAdmin(admin.ModelAdmin):
 
     def has_view_permission(self, request, obj=None):
         return request.user.is_superuser
+
+from .models import DoctorReview
+
+@admin.register(DoctorReview)
+class DoctorReviewAdmin(admin.ModelAdmin):
+    list_display = ('created', 'question', 'kind', 'helpful', 'done')
+    list_filter = ('done', 'helpful', 'kind')
+    search_fields = ('question', 'memo')
+    fields = ('created', 'question', 'kind', 'helpful', 'done', 'memo')
+    readonly_fields = fields[:4]
+    ordering = ('done', 'helpful', '-created')
+    def has_add_permission(self, request):
+        return False
