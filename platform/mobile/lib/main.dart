@@ -1553,6 +1553,8 @@ class HomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       ListView(padding: const EdgeInsets.fromLTRB(20, 14, 20, 28), children: [
+        const Card(clipBehavior: Clip.antiAlias, child: CafeCommunityCard()),
+        const SizedBox(height: 12),
         VehicleOverview(
             key: ValueKey('overview-$signedIn'),
             api: api,
