@@ -1811,3 +1811,17 @@ class DoctorReviewAdmin(admin.ModelAdmin):
                                  ' · 중복 접수 없음 · 테스트 기록 0건 유지')
             return HttpResponseRedirect(reverse('admin:core_doctorreview_changelist'))
         return check(request)
+
+from .models import CafeQuestion
+
+@admin.register(CafeQuestion)
+class CafeQuestionAdmin(admin.ModelAdmin):
+    list_display = ('created','status','article')
+    list_display_links = None
+    list_filter = ('status','created')
+    fields = readonly_fields = list_display
+    def has_add_permission(self, request):
+        return False
+    def has_change_permission(self, request, obj=None):
+        return False
+    has_delete_permission = has_change_permission

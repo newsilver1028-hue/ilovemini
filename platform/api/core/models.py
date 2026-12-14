@@ -1425,3 +1425,20 @@ class DoctorReview(models.Model):
 
     def __str__(self):
         return self.question[:55] or '답변 평가'
+
+class CafeQuestion(models.Model):
+    key = models.UUIDField(primary_key=True)
+    member = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    state_hash = models.CharField(max_length=64, unique=True, null=True)
+    sealed = models.TextField(blank=True)
+    expires = models.DateTimeField()
+    created = models.DateTimeField("시작 시각", auto_now_add=True)
+    status = models.CharField("처리 상태", max_length=16, choices=[
+        ('auth','인증 대기'), ('ready','인증 완료'), ('sending','전송 중'),
+        ('posted','게시 완료'), ('failed','권한·인증 오류'), ('unknown','게시 확인 필요')])
+    article = models.CharField("게시글 번호", max_length=24, blank=True)
+    fingerprint = models.CharField(max_length=64, blank=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "미니박사 카페 질문 전환"
+        ordering = ['-created']

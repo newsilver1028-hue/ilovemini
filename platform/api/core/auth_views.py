@@ -216,6 +216,9 @@ class NaverCallbackView(APIView):
     def get(self, request):
         state = request.query_params.get("state", "")
         code = request.query_params.get("code", "")
+        if state.startswith("mdc_"):
+            from .cafe_question import cafe_callback
+            return cafe_callback(state, code if not request.query_params.get("error") else "")
         if not state:
             return Response({"detail": "네이버 로그인이 취소되었거나 인증에 실패했습니다."}, status=400)
         attempt = NaverOAuthAttempt.objects.filter(state_digest=digest(state), consumed_at__isnull=True,

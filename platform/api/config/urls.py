@@ -1,4 +1,5 @@
 from core.doctor_notes import Notes
+from core.cafe_question import CafeQuestionView
 from core.assistant import AssistantView, GuideView
 from core.mini_doctor import DoctorAnswer
 from core.phase_one_views import RecommendationViewSet, EstimateViewSet
@@ -84,6 +85,7 @@ urlpatterns = [
     path("api/auth/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
     path("api/me/grade/", MemberGradeView.as_view(), name="member_grade"),
     path("api/health/", HealthView.as_view(), name="health"),
+    path("api/v2/mini-assistant/cafe/", CafeQuestionView.as_view()),
     path("api/v2/mini-assistant/notes/", Notes.as_view()),
     path("api/v2/mini-assistant/guide/", GuideView.as_view()),
     path("api/v2/mini-assistant/turn/", AssistantView.as_view()),

@@ -9,7 +9,7 @@ def admin_groups(app_list):
     definitions = [
         ('협력업체', '업체 정보, 예약, 서비스 분야, 사진, 담당자 권한, 리뷰와 혜택', ['Partner', 'PartnerBooking', 'PartnerServiceCategoryOption', 'PartnerImage', 'PartnerStaff', 'PartnerReview', 'Offer']),
         ('선결제·정산', '업체별 상품 가격과 공임, 포트원 주문 및 환불 확인', ['OilPackage','OilOrder']),
-        ('미니박사', '미해결 신고 검토, 답변 평가 및 사용량 확인', ['DoctorReview', 'AssistantMonth']),
+        ('미니박사', '미해결 신고 검토, 답변 평가 및 사용량 확인', ['DoctorReview', 'CafeQuestion', 'AssistantMonth']),
         ('앱 콘텐츠·공지', '추천 상품, 공동구매, 공지와 시즌 배너', ['AppContent', 'Notice', 'SeasonBanner']),
         ('회원·권한', '가입 회원, 등급, 심사 계정과 회원 앱 설정', ['User', 'AppReviewAccount', 'MemberPreference', 'Group']),
         ('포인트·출석', '출석, 포인트 적립과 사용 요청', ['AttendanceCheckin', 'PointTransaction', 'PointRedemptionRequest']),
