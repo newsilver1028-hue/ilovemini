@@ -181,6 +181,9 @@ class PartnerPortalTests(TestCase):
         self.assertContains(response, "차량번호")
         self.assertContains(response, "12가3456")
         self.assertContains(response, "정비기록 미니 캘린더")
+        self.assertContains(response, "partner-ledger-list")
+        self.assertContains(response, "실제 결제액(원)")
+        self.assertContains(response, "core/partner_admin.css")
         self.assertEqual(response.context["title"], "인증 정비기록 조회")
         self.assertNotContains(response, "보려면 기록을 선택")
 

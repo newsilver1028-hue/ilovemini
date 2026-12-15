@@ -1203,7 +1203,7 @@ class PartnerLedgerEntryAdmin(admin.ModelAdmin):
     def kind_display(self, obj):
         return obj.get_kind_display()
 
-    @admin.display(description="총액(원)", ordering="amount_krw")
+    @admin.display(description="실제 결제액(원)", ordering="amount_krw")
     def amount_display(self, obj):
         return f"{obj.amount_krw:,}"
 

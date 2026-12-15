@@ -186,26 +186,37 @@ body.model-partnerbooking #changelist td { white-space: normal; }
   .partner-day-events { grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); }
   .partner-event { padding: 8px; font-size: 12px; }
   .partner-calendar-empty { margin-top: 0; }
-  body.model-ledgerentry #changelist { overflow: visible; }
-  body.model-ledgerentry #changelist #toolbar { display: block; padding: 12px; }
-  body.model-ledgerentry #changelist-form { overflow: visible; }
-  body.model-ledgerentry #result_list { display: block; width: 100%; border: 0; }
-  body.model-ledgerentry #result_list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
-  body.model-ledgerentry #result_list tbody { display: grid; gap: 10px; padding: 10px; }
-  body.model-ledgerentry #result_list tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; padding: 9px 12px; border: 1px solid var(--border-color, #e3e4e8); border-radius: 12px; background: var(--body-bg, #fff); }
-  body.model-ledgerentry #result_list tbody td { display: block; min-width: 0; padding: 8px 0; overflow-wrap: anywhere; border-bottom: 1px solid var(--hairline-color, #ececf0); }
-  body.model-ledgerentry #result_list tbody td::before { display: block; margin-bottom: 3px; color: var(--body-quiet-color, #737780); font-size: 10px; font-weight: 750; }
-  body.model-ledgerentry #result_list tbody td:nth-child(1)::before { content: "정비 일자"; }
-  body.model-ledgerentry #result_list tbody td:nth-child(2)::before { content: "차량번호"; }
-  body.model-ledgerentry #result_list tbody td:nth-child(3)::before { content: "차량"; }
-  body.model-ledgerentry #result_list tbody td:nth-child(4)::before { content: "작업 종류"; }
-  body.model-ledgerentry #result_list tbody td:nth-child(5)::before { content: "금액"; }
-  body.model-ledgerentry #result_list tbody td:nth-child(6)::before { content: "주행거리"; }
-  body.model-ledgerentry #result_list tbody td:nth-child(7)::before { content: "정비 내용"; }
-  body.model-ledgerentry #result_list tbody td:nth-child(8)::before { content: "첨부 사진"; }
-  body.model-ledgerentry #result_list tbody td:nth-child(7), body.model-ledgerentry #result_list tbody td:nth-child(8) { grid-column: 1 / -1; }
-  body.model-ledgerentry #result_list tbody td:last-child { border-bottom: 0; }
-  body.model-ledgerentry #changelist .paginator { padding: 12px; }
+  /* Keep all dates selectable in the operator grid. Only the shop agenda collapses empty days. */
+  .admin-mini-calendar .partner-calendar-grid { display: grid; gap: 3px; }
+  .admin-mini-calendar .partner-weekday { display: block; padding: 6px 0; font-size: 12px; }
+  .admin-mini-calendar .admin-mini-calendar-day {
+    display: block; min-height: 48px; margin: 0; padding: 5px 1px; border-radius: 6px;
+    text-align: center; overflow-wrap: anywhere; line-height: 1.3;
+  }
+  .admin-mini-calendar .partner-day-number { display: block; min-height: 0; margin: 0; }
+  .admin-mini-calendar .partner-day-number span { display: none; }
+  .admin-mini-calendar .admin-mini-calendar-count { word-break: keep-all; }
+  .admin-mini-calendar .admin-mini-calendar-day:focus-visible { outline: 2px solid var(--link-fg); }
+  body.partner-ledger-list #changelist { overflow: visible; }
+  body.partner-ledger-list #changelist #toolbar { display: block; padding: 12px; }
+  body.partner-ledger-list #changelist-form { overflow: visible; }
+  body.partner-ledger-list #result_list { display: block; width: 100%; border: 0; }
+  body.partner-ledger-list #result_list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+  body.partner-ledger-list #result_list tbody { display: grid; gap: 10px; padding: 10px; }
+  body.partner-ledger-list #result_list tbody tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; padding: 9px 12px; border: 1px solid var(--border-color, #e3e4e8); border-radius: 12px; background: var(--body-bg, #fff); }
+  body.partner-ledger-list #result_list tbody :is(th, td) { display: block; min-width: 0; padding: 8px 0; overflow-wrap: anywhere; border-bottom: 1px solid var(--hairline-color, #ececf0); }
+  body.partner-ledger-list #result_list tbody :is(th, td)::before { display: block; margin-bottom: 3px; color: var(--body-quiet-color, #737780); font-size: 10px; font-weight: 750; }
+  body.partner-ledger-list #result_list .field-entry_date::before { content: "정비 일자"; }
+  body.partner-ledger-list #result_list .field-vehicle_plate::before { content: "차량번호"; }
+  body.partner-ledger-list #result_list .field-vehicle_model::before { content: "차량"; }
+  body.partner-ledger-list #result_list .field-kind_display::before { content: "작업 종류"; }
+  body.partner-ledger-list #result_list .field-amount_display::before { content: "실제 결제액(원)"; }
+  body.partner-ledger-list #result_list .field-odometer_display::before { content: "주행거리(km)"; }
+  body.partner-ledger-list #result_list .field-description_display::before { content: "정비 내용"; }
+  body.partner-ledger-list #result_list .field-evidence_count::before { content: "첨부 사진"; }
+  body.partner-ledger-list #result_list :is(.field-description_display, .field-evidence_count) { grid-column: 1 / -1; }
+  body.partner-ledger-list #result_list tbody td:last-child { border-bottom: 0; }
+  body.partner-ledger-list #changelist .paginator { padding: 12px; }
 }
 
 @media (max-width: 480px) {
@@ -213,7 +224,6 @@ body.model-partnerbooking #changelist td { white-space: normal; }
   .partner-calendar-nav { justify-content: space-between; width: 100%; }
   .partner-day-cell.has-events { grid-template-columns: 60px minmax(0, 1fr); gap: 7px; }
   .partner-day-events { grid-template-columns: 1fr; }
-  body.model-ledgerentry #result_list tbody tr { grid-template-columns: 1fr 1fr; }
 }
 
 .workshop-queue-count { display:inline-grid; place-items:center; min-width:24px; height:24px; margin-left:5px; padding:0 6px; border-radius:999px; background:#f4e7e9; color:#a51e36; font-size:12px; vertical-align:3px; }

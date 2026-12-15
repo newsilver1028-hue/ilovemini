@@ -141,6 +141,7 @@ def mini_admin_calendar(context, cl):
     return {
         "show_calendar": True,
         "calendar_month": month_start,
+        "calendar_has_records": bool(counts_by_day),
         "calendar_weeks": weeks,
         "calendar_weekdays": ["월", "화", "수", "목", "금", "토", "일"],
         "calendar_prev_url": month_query((month_start - timedelta(days=1)).replace(day=1)),

@@ -1341,6 +1341,7 @@ _MODEL_LABELS = {
     Vehicle: "등록 차량", VehicleOwnership: "차량 소유 이력",
     VehiclePlateHistory: "차량 번호 변경 이력", VehicleTransferCode: "차량 인계 코드",
     LedgerEntry: "차계부 기록", Reminder: "차량 관리 알림",
+    PartnerBooking: "업체 예약",
     AttendanceCheckin: "출석 기록", PointTransaction: "포인트 거래 내역",
     PointRedemptionRequest: "포인트 사용 승인 요청",
     Notice: "공지사항", Partner: "협력업체", PartnerStaff: "협력업체 담당자",

@@ -15,12 +15,22 @@ class CalendarCountsTests(TestCase):
         self.user = get_user_model().objects.create_superuser("calendar-operator")
         self.client.force_login(self.user)
 
+    def test_empty_month_keeps_operator_dates_available(self):
+        page = self.client.get(reverse("admin:core_ledgerentry_changelist"), {
+            "entry_date__year": 2026, "entry_date__month": 12,
+        })
+        self.assertNotContains(page, "partner-ledger-list")
+        self.assertContains(page, "12월 달력에 표시할 기록이 없습니다.")
+        self.assertContains(page, 'role="gridcell"', count=35)
+        self.assertContains(page, "2026년 12월 31일 0건")
+
     def test_attendance_uses_plain_date(self):
         AttendanceCheckin.objects.create(user=self.user, checkin_date=date(2025, 11, 8))
         page = self.client.get(reverse("admin:core_attendancecheckin_changelist"), {
             "checkin_date__year": 2025, "checkin_date__month": 11,
         })
         self.assertContains(page, "2025년 11월 8일 1건")
+        self.assertNotContains(page, "달력에 표시할 기록이 없습니다.")
 
     def test_day_selection_preserves_month_totals_scope_search_and_filters(self):
         vehicle = Vehicle.objects.create(model_name="MINI")
