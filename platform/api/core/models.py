@@ -38,7 +38,7 @@ class Vehicle(models.Model):
     nickname = models.CharField(max_length=40, blank=True)
     model_name = models.CharField(max_length=80)
     generation = models.CharField(max_length=40, blank=True)
-    manufacturer = models.CharField(max_length=80, default="MINI")
+    manufacturer = models.CharField(max_length=80, blank=True, default="")
     model_year = models.PositiveSmallIntegerField(null=True, blank=True)
     plate_number = models.CharField(max_length=16, blank=True, default="", db_index=True)
     first_registration_date = models.DateField(null=True, blank=True)

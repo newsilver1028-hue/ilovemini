@@ -9,7 +9,7 @@ CATALOG = json.loads(
 )
 
 
-def guide(question, merged, vehicle):
+def guide(question, merged, vehicle, *, mini=True):
     query = re.sub(r"\s+", "", question.lower())
     previous = re.sub(r"\s+", "", merged.lower())
     codes, gens, years = identity(merged, vehicle)
@@ -37,6 +37,19 @@ def guide(question, merged, vehicle):
                     continue
                 if heat:
                     return dict(kind="guide", answer=item["body"], sources=[])
+                if not mini:
+                    if "사이드미러" in topic["terms"]:
+                        return clarify(
+                            "사이드미러 기능은 연식과 옵션에 따라 달라요. 차량 설명서의 외부 미러 항목에서 지원 여부를 확인해 주세요."
+                        )
+                    if "엔진오일" in topic["terms"]:
+                        if "첫차" in text or "중고차구매" in text:
+                            body = "중고차는 연식과 주행거리, 정비 증빙을 함께 확인하세요. 마지막 정비 시점과 교환 항목도 물어보세요."
+                        else:
+                            body = "차량 설명서의 점검 주기와 마지막 교환 날짜·주행거리를 비교해 주세요. 차종과 엔진에 따라 교환 기준이 달라요."
+                        return dict(kind="guide", answer=body, sources=[])
+                    if topic.get("codes"):
+                        continue
                 if topic.get("codes") and (
                     (codes and (len(codes) != 1 or not codes.issubset(topic["codes"])))
                     or (gens and gens != {"3"})
@@ -152,7 +165,7 @@ def followup(q, history):
     return q
 
 
-def roof_help(question, vehicle=""):
+def roof_help(question, vehicle="", *, mini=True):
     text = compact(question)
     codes, gens, years = identity(question, vehicle)
     if re.search("히터|사이드미러|와이퍼|에어컨", text) and not re.search(
@@ -172,7 +185,9 @@ def roof_help(question, vehicle=""):
         text,
     ):
         return
-    body = "지붕이 접히다 중간에 걸렸다면 잠기지 않은 상태일 수 있어요. 운행하지 말고 손으로 밀거나 당기지 마세요. 주변을 비우고 긴급출동이나 MINI 서비스센터에 도움을 요청하세요."
+    body = "지붕이 접히다 중간에 걸렸다면 잠기지 않은 상태일 수 있어요. 운행하지 말고 손으로 밀거나 당기지 마세요. 주변을 비우고 긴급출동이나 해당 차량 서비스센터에 도움을 요청하세요."
+    if not mini:
+        return dict(kind="guide", answer=body, choices=[], sources=[])
     codes.update(dict(zip("1234", ROOFS))[g] for g in gens)
     code = next(iter(codes)) if len(codes) == 1 else None
     if code not in ROOFS:

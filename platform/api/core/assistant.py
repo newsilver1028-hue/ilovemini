@@ -20,6 +20,10 @@ from .assistant_budget import enabled, quota, reserve, settle
 from .mini_doctor import PRIVATE
 from .doctor_notes import ticket, part_history
 from .models import LedgerEntry, Vehicle
+from .vehicle_brands import (
+    canonical_manufacturer, effective_manufacturer, manufacturer_from_model,
+    vehicle_catalog,
+)
 
 
 class MemberLimit(UserRateThrottle):
@@ -72,9 +76,34 @@ def model_code(text):
     return match[0] if match else ""
 
 
+def mini_context(car, question):
+    """Keep MINI-only references away from other makes and unknown registrations."""
+    if car and effective_manufacturer(car.manufacturer, car.model_name) != "MINI":
+        return False
+    brand = manufacturer_from_model(question)
+    return not brand or brand == "MINI"
+
+
+def catalog_model(brand, name):
+    # Return only labels from the picker, never untrusted free text, plates or VINs.
+    text = name.strip().casefold()
+    for model in vehicle_catalog.get(brand, ()):
+        if text.endswith(model.casefold()):
+            prefix = text[:-len(model)].strip()
+            if not prefix or canonical_manufacturer(prefix) == brand:
+                return model
+    return ""
+
+
 def safe_car(car):
     if not car:
         return ""
+    brand = effective_manufacturer(car.manufacturer, car.model_name)
+    if not brand:
+        return ""
+    year = f"{car.model_year}년형" if car.model_year and 1900 <= car.model_year <= 2100 else ""
+    if brand != "MINI":
+        return " ".join(filter(None, (brand, catalog_model(brand, car.model_name), year)))
     code = model_code(car.generation + " " + car.model_name)
     models = (
         "로드스터",
@@ -87,7 +116,9 @@ def safe_car(car):
         "쿠페",
         "쿠퍼",
     )
-    model = next((m for m in models if m in car.model_name.replace(" ", "")), "")
+    model = catalog_model(brand, car.model_name) or next(
+        (m for m in models if m in car.model_name.replace(" ", "")), ""
+    )
     generation = re.search(r"[1-4]세대", car.generation.replace(" ", ""))
     return " ".join(
         filter(
@@ -97,7 +128,7 @@ def safe_car(car):
                 model,
                 code,
                 generation[0] if generation else "",
-                f"{car.model_year}년형" if car.model_year else "",
+                year,
             ],
         )
     )
@@ -109,7 +140,7 @@ def guide_vehicle(car):
     return f"{car.generation} {car.model_name} {car.model_year or ''}"
 
 
-def regular(q, car, merged=None):
+def regular(q, car, merged=None, *, mini=True):
     # Safety wins over clarify prompts, quotes, guest copy, AI, and quotas.
     if is_dangerous(q) or (merged and is_dangerous(merged)):
         return safety_reply()
@@ -151,7 +182,8 @@ def regular(q, car, merged=None):
         )
     if flat in prompts:
         return result("clarify", *prompts[flat])
-    record = part_history(flat, car, safe_car(car))
+    label = safe_car(car)
+    record = part_history(flat, car, label or "선택한 차량")
     if record:
         return result("ledger", record)
     if flat == "부품별기록":
@@ -173,10 +205,10 @@ def regular(q, car, merged=None):
     ):
         return result(
             "guide",
-            (safe_car(car) + " · " if car else "")
+            (label + " · " if label else "")
             + "앞유리 좌우와 뒷유리의 길이와 결합 방식이 다를 수 있어요. 연식과 차체 코드를 기준으로 설명서나 부품 판매처의 호환표에서 앞·뒤 규격을 각각 확인하세요.",
         )
-    roof = roof_help(merged or q, guide_vehicle(car))
+    roof = roof_help(merged or q, guide_vehicle(car), mini=mini)
     if roof:
         return roof
     if re.search("정비이력|정비기록|최근정비|마지막정비|차계부|최근에.*정비", flat):
@@ -201,12 +233,13 @@ def regular(q, car, merged=None):
             "ledger",
             f"차계부에서 확인한 최근 정비·소모품 기록은 {entry.entry_date}입니다. 금액은 {entry.amount_krw:,}원입니다. 상세 내역은 차계부에서 확인하세요.",
         )
-    return estimate(merged or q, safe_car(car))
+    return estimate(merged or q, label, mini=mini)
 
 
 def prompt(q, history, car, quote=None):
     instructions = (
-        "아이러브미니의 MINI 차량 상담 비서다. 한국어로 짧고 친절하게 답한다. "
+        "아이러브미니의 자동차 상담 비서 미니박사다. 한국어로 짧고 친절하게 답한다. "
+        "선택 차량의 제조사와 차종을 따르고, 차량이 불명확하거나 질문과 다르면 먼저 확인한다. "
         "차량과 무관한 요청은 거절한다. 불명확하면 확인 질문 하나를 한다. "
         "모르는 사실이나 회원 경험, 출처, 가격, 연락처, 부품번호, 정비 수치, 리콜 정보를 만들지 않는다. "
         "고장 원인, 주행 가능 여부를 확정하거나 위험한 정비 절차를 안내하지 말고 전문 점검으로 연결한다. "
@@ -330,7 +363,8 @@ class AssistantView(APIView):
         if merged == q:
             merged = followup(q, history)
         vehicle = guide_vehicle(car)
-        reply = regular(q, car, merged) or guide(q, merged, vehicle)
+        mini = mini_context(car, merged)
+        reply = regular(q, car, merged, mini=mini) or guide(q, merged, vehicle, mini=mini)
         quote = reply if reply and reply["kind"] == "quote" else None
         charged = False
         # Structured follow-ups recalculate without a second billable call.
@@ -442,7 +476,8 @@ class GuideView(APIView):
                 {"detail": "개인정보 없이 질문을 입력해 주세요."}, status=400
             )
         q = q.strip()
-        reply = regular(q, None) or guide(q, q, "")
+        mini = mini_context(None, q)
+        reply = regular(q, None, mini=mini) or guide(q, q, "", mini=mini)
         if not reply:
             reply = result(
                 "guest",

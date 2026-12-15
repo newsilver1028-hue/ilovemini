@@ -3,9 +3,11 @@ from django.utils import timezone
 from .models import Vehicle, VehicleOwnership, LedgerEntry, Reminder, Notice, Partner, PartnerReview, Offer, PartnerBooking, PartnerStaff, PartnerWorkResource
 from .integrity import ledger_record_hash, legacy_ledger_record_hash
 from .vehicle_identity import normalize_plate_number
+from .vehicle_brands import canonical_manufacturer, effective_manufacturer
 from .media_views import uploaded_image_url
 
 class VehicleSerializer(serializers.ModelSerializer):
+    manufacturer = serializers.CharField(max_length=80, required=False, allow_blank=True)
     plate_number = serializers.CharField(max_length=16, required=False, allow_blank=True, validators=[])
     ownership_verification_status = serializers.SerializerMethodField()
     ownership_relationship = serializers.SerializerMethodField()
@@ -31,9 +33,27 @@ class VehicleSerializer(serializers.ModelSerializer):
         ownership = obj.current_ownership
         return ownership.relationship if ownership else None
 
+    @staticmethod
+    def _manufacturer(value, model_name):
+        # Retain off-catalog makes for the owner's records. The assistant uses
+        # effective_manufacturer directly and never receives this free text.
+        if value and not canonical_manufacturer(value):
+            return value
+        return effective_manufacturer(value, model_name)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["manufacturer"] = self._manufacturer(instance.manufacturer, instance.model_name)
+        return data
+
     def validate(self, attrs):
         if self.instance is None and "use_relationship" not in attrs:
             raise serializers.ValidationError({"use_relationship": "차량 이용 형태를 선택해 주세요. 선택한 이용 형태는 소유권을 증명하지 않습니다."})
+        old_model = getattr(self.instance, "model_name", None)
+        model = attrs.get("model_name", old_model)
+        if self.instance is None or model != old_model or "manufacturer" in attrs:
+            # Legacy clients only send model_name, including when changing make.
+            attrs["manufacturer"] = self._manufacturer(attrs.get("manufacturer", ""), model)
         return attrs
 
     def validate_plate_number(self, value):

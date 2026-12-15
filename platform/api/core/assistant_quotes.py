@@ -40,7 +40,7 @@ def continue_quote(q, history):
     return q
 
 
-def estimate(question, label):
+def estimate(question, label, *, mini=True):
     t = compact(question)
     if re.search("공기압|몇psi|주행거리|몇km|얼마나걸", t) and not re.search(
         "견적|가격|비용|공임|수리비|교체비", t
@@ -66,6 +66,12 @@ def estimate(question, label):
         return result
     sizes = re.findall(r"\d{3}/\d{2}r\d{2}|\d{2}인치", t)
     size = sizes[-1].upper() if sizes else ""
+    if not mini and "/" not in size:
+        result["answer"] = (
+            title + "타이어 옆면에 적힌 전체 규격을 알려 주세요. 휠 지름이 같아도 폭과 편평비에 따라 "
+            "가격이 달라요. 규격을 모르시면 업체에 장착비를 포함한 견적을 바로 요청할 수 있어요."
+        )
+        return result
     inch = size[:2] if size.endswith("인치") else size[-2:]
     types = re.findall(r"일반|런플랫아님|런플랫아니|런플[랫렛]|rft", t)
     runflat = types[-1] in ("런플랫", "런플렛", "rft") if types else None
