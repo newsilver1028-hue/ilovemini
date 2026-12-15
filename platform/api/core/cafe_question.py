@@ -2,6 +2,7 @@
 import base64
 import html
 import io
+import logging
 import re
 import secrets
 from datetime import timedelta
@@ -24,6 +25,8 @@ from rest_framework.views import APIView
 from .models import CafeQuestion, NaverIdentity, Vehicle
 from .naver_auth import (issue_grant, get_profile, digest, open_grant, save_identity_grant,
                          select_access, refresh_identity, grant_expired, NaverRejected, NaverUnavailable)
+
+log = logging.getLogger(__name__)
 from .assistant import private
 
 URL = 'https://openapi.naver.com/v1/cafe/13071593/menu/81/articles'
@@ -50,8 +53,13 @@ def cafe_callback(state, code):
             if identity:
                 save_identity_grant(identity, grant)
                 ok = bool(rows.update(status='ready', sealed=box(state).encrypt(token.encode()).decode()))
+            cafe_log('callback', callback='ready' if ok else 'subject_mismatch',
+                     has_refresh=int(bool(grant.get('refresh_token'))))
         except NaverUnavailable:
+            cafe_log('callback', callback='provider_error', has_refresh=0)
             pass
+    elif row:
+        cafe_log('callback', callback='missing_code', has_refresh=0)
     if not ok and row:
         rows.update(status='failed', sealed='')
     message = ('네이버 계정을 확인했습니다. 아직 게시되지 않았습니다. 아이러브미니 앱으로 돌아가 ‘카페에 등록하기’를 눌러 글을 확인해 주세요.'
@@ -79,6 +87,17 @@ def auth_rejected(code):
     return code == '401' or str(code).endswith('/024')
 
 
+def cafe_log(branch, **fields):
+    """One line per cafe decision. Never include tokens, titles, or profile fields."""
+    allowed = ('action', 'row_status', 'linked', 'error_code', 'refresh', 'has_refresh',
+               'grant_expired', 'callback', 'token_fresh')
+    parts = [f'branch={branch}']
+    for key in allowed:
+        if key in fields and fields[key] is not None:
+            parts.append(f'{key}={fields[key]}')
+    log.info('cafe_post %s', ' '.join(parts))
+
+
 def reserve_send(row, key, user, fp, now):
     if row is None:
         return CafeQuestion.objects.create(
@@ -93,21 +112,32 @@ def reserve_send(row, key, user, fp, now):
     return row
 
 
-def finish_post(identity, token, refreshed, title, body, photo):
+def finish_post(identity, token, refreshed, title, body, photo, token_fresh):
     status, article, code = send(token, title, body, photo)
     if not auth_rejected(code):
+        cafe_log('naver_write', error_code=code or 'none', refresh='not_needed', token_fresh=int(token_fresh))
         return status, article, code, failure(code) if code else ''
     if refreshed:
+        cafe_log('naver_write', error_code=code, refresh='already', token_fresh=1)
         return 'failed', '', code, PERMISSION
     try:
         renewed = refresh_identity(identity)
     except NaverRejected:
+        # A token that was just issued and still fails is not an expired login.
+        # Asking to reconnect again does not change Naver's cafe API permission.
+        cafe_log('refresh', error_code=code, refresh='rejected', token_fresh=int(bool(token_fresh)))
+        if token_fresh:
+            return 'failed', '', code, PERMISSION
         return 'failed', '', '401/024', failure('401/024')
     except NaverUnavailable:
+        cafe_log('refresh', error_code=code, refresh='unavailable', token_fresh=int(bool(token_fresh)))
         return 'failed', '', '', UNREACHABLE
+    cafe_log('refresh', error_code=code, refresh='ok', token_fresh=int(bool(token_fresh)))
     status, article, code = send(renewed, title, body, photo)
     if auth_rejected(code):
+        cafe_log('naver_write', error_code=code, refresh='ok', token_fresh=1)
         return 'failed', '', code, PERMISSION
+    cafe_log('naver_write', error_code=code or 'none', refresh='ok', token_fresh=1)
     return status, article, code, failure(code) if code else ''
 
 
@@ -220,6 +250,7 @@ class CafeQuestionView(APIView):
                     return Response({'detail':'4MB 이하 JPG, PNG, WebP 사진을 선택해 주세요.'},status=400)
         token=None
         refreshed=False
+        token_fresh=False
         with transaction.atomic():
             get_user_model().objects.select_for_update().get(pk=user.pk)
             identity=NaverIdentity.objects.select_for_update().get(pk=identity.pk)
@@ -243,16 +274,26 @@ class CafeQuestionView(APIView):
                 return Response({'status':'auth','state':state,'url':'https://nid.naver.com/oauth2.0/authorize?'+urlencode(params)})
             state=data.get('state','')
             linked=bool(row and state and row.state_hash==digest(state) and row.expires>now)
-            if action=='status' or (linked and row.status!='ready'):
+            # A stored 401/024 must not block publish once this member has a usable grant
+            # or is presenting the state of a new consent. The app sends that state with
+            # title and body on the same multipart call.
+            grant=open_grant(identity.oauth_grant)
+            retry_auth=action=='publish' and bool(row) and auth_rejected(row.error_code) and (
+                (grant and not grant_expired(grant)) or linked)
+            if action=='status' or (linked and row.status!='ready' and not retry_auth):
                 if not linked:
+                    cafe_log('expired_state', action=action, row_status=getattr(row,'status',None))
                     return Response({'status':'failed','detail':EXPIRED})
+                cafe_log('stored_result', action=action, row_status=row.status, linked=1,
+                         error_code=row.error_code or 'none')
                 return Response({'status':row.status,'detail':failure(row.error_code) if row.error_code else ''})
             if action!='publish':
+                cafe_log('expired_state', action=action, row_status=getattr(row,'status',None))
                 return Response({'status':'failed','detail':EXPIRED})
-            if row and row.status=='failed' and row.error_code and not linked:
-                grant=open_grant(identity.oauth_grant)
-                if not (auth_rejected(row.error_code) and grant and not grant_expired(grant)):
-                    return Response({'status':'failed','detail':failure(row.error_code)})
+            if row and row.status=='failed' and row.error_code and not linked and not retry_auth:
+                cafe_log('cached_failure', action=action, row_status=row.status, linked=0,
+                         error_code=row.error_code, grant_expired=int(grant_expired(grant)))
+                return Response({'status':'failed','detail':failure(row.error_code)})
             fp=salted_hmac('doctor.post',str(user.pk)+'|'+title+'|'+body,algorithm='sha256').hexdigest()
             previous=rows.filter(fingerprint=fp,status__in=['posted','sending','unknown'],expires__gte=now).first()
             if previous:
@@ -263,23 +304,29 @@ class CafeQuestionView(APIView):
                     sealed=box(state).decrypt(row.sealed.encode(),ttl=600).decode()
                 except InvalidToken:
                     sealed=''
-            mode,token=select_access(open_grant(identity.oauth_grant),sealed)
+            mode,token=select_access(grant,sealed)
+            token_fresh=bool(sealed) or bool(grant and not grant_expired(grant))
             if mode=='refresh':
                 refreshed=True
                 token=None
             elif mode!='ok':
+                cafe_log('no_token', action=action, linked=int(linked), has_refresh=int(bool((grant or {}).get('refresh_token'))),
+                         grant_expired=int(grant_expired(grant)))
                 return Response({'status':'failed','detail':failure('401/024') if identity.oauth_grant else EXPIRED})
             else:
                 reserve_send(row,key,user,fp,now)
         if token is None:
             try:
                 token=refresh_identity(identity)
+                token_fresh=True
             except NaverRejected:
                 CafeQuestion.objects.update_or_create(pk=key,member=user,defaults={
                     'status':'failed','error_code':'401/024','sealed':'','state_hash':None,
                     'expires':now+timedelta(hours=24)})
+                cafe_log('refresh', action='publish', refresh='rejected', token_fresh=0)
                 return Response({'status':'failed','detail':failure('401/024')})
             except NaverUnavailable:
+                cafe_log('refresh', action='publish', refresh='unavailable', token_fresh=0)
                 return Response({'status':'failed','detail':UNREACHABLE})
             with transaction.atomic():
                 get_user_model().objects.select_for_update().get(pk=user.pk)
@@ -290,6 +337,6 @@ class CafeQuestionView(APIView):
                 if previous:
                     return Response({'status':previous.status,'article':previous.article})
                 reserve_send(row,key,user,fp,now)
-        status,article,code,detail=finish_post(identity,token,refreshed,title,body,photo)
+        status,article,code,detail=finish_post(identity,token,refreshed,title,body,photo,token_fresh)
         CafeQuestion.objects.filter(pk=key).update(status=status,article=article,error_code=code)
         return Response({'status':status,'article':article,'detail':detail})
