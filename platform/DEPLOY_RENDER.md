@@ -26,12 +26,13 @@
 | `MINI_ASSISTANT_ENABLED` | 미니박사 AI 상담을 켜려면 `1`. 파일럿이 아니면 `MINI_ASSISTANT_PUBLIC=1`도 필요합니다. |
 | `MINI_ASSISTANT_KRW_PER_USD` | 월 한도 환산 환율. 기본값 `1400`. 1000 미만이면 AI 상담이 꺼집니다. |
 | `GEMINI_API_KEY` | Google Gemini. 비어 있으면 그 제공자는 건너뜁니다. |
+| `EXAONE_API_KEY` | LG AI연구원 K-EXAONE. 비어 있으면 건너뜁니다. 비용은 없습니다. |
 | `OPENROUTER_API_KEY` | OpenRouter. 비어 있으면 건너뜁니다. |
 | `GROQ_API_KEY` | Groq. 비어 있으면 건너뜁니다. |
 | `OPENAI_API_KEY` | 유료 OpenAI. 기본 순서에서는 앞의 제공자가 답하지 못할 때만 사용합니다. 비어 있으면 `MINI_ASSISTANT_OPENAI_KEY`를 봅니다. |
-| `AI_PROVIDER_ORDER` | 쉼표로 구분한 시도 순서. 기본값 `gemini,openrouter,groq,openai`. |
+| `AI_PROVIDER_ORDER` | 쉼표로 구분한 시도 순서. 기본값 `gemini,exaone,openrouter,groq,openai`. |
 | `AI_PROVIDER_TIMEOUT_SECONDS` | 제공자 하나당 제한 시간(초). 기본값 `10`. |
-| `GEMINI_MODEL` | 기본값 `gemini-2.5-flash`. `OPENROUTER_MODEL` `GROQ_MODEL` `OPENAI_MODEL`도 같은 방식이며 기본값은 `openrouter/free`, `llama-3.3-70b-versatile`, `gpt-4o-mini`입니다. |
+| `GEMINI_MODEL` | 기본값 `gemini-2.5-flash`. `EXAONE_MODEL` `OPENROUTER_MODEL` `GROQ_MODEL` `OPENAI_MODEL`도 같은 방식이며 기본값은 `k-exaone`, `openrouter/free`, `llama-3.3-70b-versatile`, `gpt-4o-mini`입니다. `EXAONE_MAX_TOKENS` 기본값은 `4096`입니다. |
 | `GEMINI_BASE_URL` | 기본값은 Gemini의 OpenAI 호환 주소입니다. `OPENROUTER_BASE_URL`, `GROQ_BASE_URL`, `OPENAI_BASE_URL`도 바꿀 수 있습니다. |
 | `FCM_ENABLED` | Firebase 푸시를 쓸 때 `1` |
 | `FCM_CREDENTIALS_JSON` | Firebase 서비스 계정 JSON 전체를 담는 Render 비밀 환경변수. 키 내용을 저장소나 앱에 넣지 않습니다. |

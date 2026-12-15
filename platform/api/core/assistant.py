@@ -352,7 +352,7 @@ class AssistantView(APIView):
                 reply = result(
                     "consent",
                     "미니박사 AI 상담은 질문과 차종, 최근 대화 일부를 개인정보 처리방침에 적힌 "
-                    "AI 처리자(Google, OpenRouter와 그 상위 모델 제공자, Groq, OpenAI) 중 "
+                    "AI 처리자(Google, LG AI연구원, OpenRouter와 그 상위 모델 제공자, Groq, OpenAI) 중 "
                     "응답 가능한 곳에 보냅니다. 앞선 처리자가 답하지 못하면 같은 내용이 "
                     "다음 처리자에게 전달될 수 있습니다. "
                     "개인정보 처리방침의 국외 이전에 동의한 뒤에 이용할 수 있어요. "

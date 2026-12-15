@@ -15,7 +15,7 @@ cd platform
 cp api/.env.example .env
 ```
 
-`.env`에 네이버 로그인 Client ID/Secret과 Callback URL을 넣습니다. 미니박사 AI 상담은 `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY` 중 들어 있는 키만 순서대로 사용합니다. 키가 없으면 그 제공자는 호출하지 않습니다. 모델과 순서는 `GEMINI_MODEL`, `OPENROUTER_MODEL`, `GROQ_MODEL`, `OPENAI_MODEL`, `AI_PROVIDER_ORDER`, `AI_PROVIDER_TIMEOUT_SECONDS`로 바꿉니다. 값은 서버 환경변수에만 둡니다. 카페 공개글 검색에는 별도로 NAVER Cloud Platform의 NAVER API HUB에서 발급한 검색용 Client ID/Secret이 필요하며, 키는 서버에만 저장합니다.
+`.env`에 네이버 로그인 Client ID/Secret과 Callback URL을 넣습니다. 미니박사 AI 상담은 `GEMINI_API_KEY`, `EXAONE_API_KEY`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY` 중 들어 있는 키만 순서대로 사용합니다. 키가 없으면 그 제공자는 호출하지 않습니다. 모델과 순서는 `GEMINI_MODEL`, `OPENROUTER_MODEL`, `GROQ_MODEL`, `OPENAI_MODEL`, `AI_PROVIDER_ORDER`, `AI_PROVIDER_TIMEOUT_SECONDS`로 바꿉니다. 값은 서버 환경변수에만 둡니다. 카페 공개글 검색에는 별도로 NAVER Cloud Platform의 NAVER API HUB에서 발급한 검색용 Client ID/Secret이 필요하며, 키는 서버에만 저장합니다.
 `LEDGER_INTEGRITY_KEY`에는 별도의 긴 무작위 비밀값을 넣고 서버 비밀 저장소에 영구 보관합니다. 이 키를 잃거나 임의로 교체하면 기존 업체 인증기록의 무결성 검증이 실패하므로 운영 중 변경할 때는 별도 키 버전 이전 절차가 필요합니다.
 
 ```sh
