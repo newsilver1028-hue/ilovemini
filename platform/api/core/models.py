@@ -1320,7 +1320,7 @@ class AssistantCall(models.Model):
     request_id = models.UUIDField()
     day = models.DateField()
     started = models.DateTimeField(auto_now_add=True)
-    micro_usd = models.PositiveIntegerField(default=550)
+    micro_usd = models.PositiveIntegerField(default=750)
     status = models.CharField(max_length=16, default="reserved")
     input_tokens = models.PositiveIntegerField(default=0)
     output_tokens = models.PositiveIntegerField(default=0)

@@ -246,6 +246,8 @@ def generate(payload, call):
     usage = None
     settle_provider = "openai"
     release = False
+    paid_hold = False
+    paid_usage = None
     reply = None
     try:
         done = complete(
@@ -255,7 +257,10 @@ def generate(payload, call):
         )
         if done.text:
             usage = done.usage
-            settle_provider = done.provider
+            settle_provider = done.provider or "openai"
+            # A later free answer must not erase a paid attempt that already ran.
+            paid_hold = bool(done.paid_attempted and done.provider != "openai")
+            paid_usage = done.paid_usage
             reply = result("ai", done.text)
         elif done.paid_attempted:
             usage = done.paid_usage
@@ -266,7 +271,14 @@ def generate(payload, call):
     except Exception as exc:
         LOG.error("ai chat failed reason=%s", type(exc).__name__)
     finally:
-        settle(call, usage, provider=settle_provider, release=release)
+        settle(
+            call,
+            usage,
+            provider=settle_provider,
+            release=release,
+            paid_usage=paid_usage,
+            paid_hold=paid_hold,
+        )
     return reply or result("unavailable", UNAVAILABLE)
 
 

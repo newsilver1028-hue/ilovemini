@@ -73,6 +73,7 @@ _FENCE = re.compile(
 )
 _TEXT_KEYS = ("answer", "text", "content", "message")
 _STOP_STATUS = {400, 413, 422}
+_INCOMPLETE = {"length", "content_filter", "tool_calls", "function_call"}
 
 
 class _Skip(Exception):
@@ -271,9 +272,15 @@ def _call(provider, messages, max_tokens, timeout):
     finally:
         client.close()
     choice = response.choices[0] if response.choices else None
+    usage = _usage(response)
     if choice is None or choice.message is None:
-        return "", _usage(response)
-    return _message_text(choice.message), _usage(response)
+        return "", usage, ""
+    # Only a finished answer is usable. "length" and other non-stop reasons
+    # are truncated or incomplete, matching the old Responses status==completed check.
+    finish = choice.finish_reason or ""
+    if finish != "stop":
+        return "", usage, finish
+    return _message_text(choice.message), usage, finish
 
 
 def complete(messages, max_tokens=500, accept=None):
@@ -286,9 +293,19 @@ def complete(messages, max_tokens=500, accept=None):
             skipped.append((provider.name, "no_key"))
             continue
         if provider.paid:
+            from .assistant_budget import openai_priced
+
+            if not openai_priced():
+                skipped.append((provider.name, "no_price"))
+                LOG.error(
+                    "ai provider skipped provider=%s rank=%s reason=no_price",
+                    provider.name,
+                    provider.rank,
+                )
+                continue
             paid_attempted = True
         try:
-            raw, usage = _call(provider, messages, max_tokens, timeout)
+            raw, usage, finish = _call(provider, messages, max_tokens, timeout)
         except _Stop as exc:
             LOG.error(
                 "ai chat stopped provider=%s rank=%s reason=%s skipped=%s",
@@ -310,6 +327,16 @@ def complete(messages, max_tokens=500, accept=None):
             continue
         if provider.paid and usage is not None:
             paid_usage = usage
+        if finish != "stop":
+            reason = finish if finish in _INCOMPLETE else "incomplete"
+            skipped.append((provider.name, reason))
+            LOG.info(
+                "ai provider skipped provider=%s rank=%s reason=%s",
+                provider.name,
+                provider.rank,
+                reason,
+            )
+            continue
         text = normalize_text(raw)
         if not text or (accept is not None and not accept(text)):
             skipped.append((provider.name, "unusable"))

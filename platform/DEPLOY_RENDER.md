@@ -37,7 +37,7 @@
 | `FCM_CREDENTIALS_JSON` | Firebase 서비스 계정 JSON 전체를 담는 Render 비밀 환경변수. 키 내용을 저장소나 앱에 넣지 않습니다. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | `FCM_CREDENTIALS_JSON` 대신 Secret File을 쓸 때의 파일 경로 |
 
-키는 Render 환경변수에만 두고 사이트와 앱에는 넣지 않습니다. 키가 없는 제공자는 조용히 건너뜁니다. `OPENAI_API_KEY`(또는 기존 `MINI_ASSISTANT_OPENAI_KEY`)만 있으면 이전처럼 OpenAI만 호출합니다. 비용 한도는 OpenAI 호출에만 반영되고, Gemini·OpenRouter·Groq 응답은 0원으로 정산됩니다.
+키는 Render 환경변수에만 두고 사이트와 앱에는 넣지 않습니다. 키가 없는 제공자는 조용히 건너뜁니다. `OPENAI_API_KEY`(또는 기존 `MINI_ASSISTANT_OPENAI_KEY`)만 있으면 이전처럼 OpenAI만 호출합니다. 비용 한도는 OpenAI 호출에만 반영되고, Gemini·OpenRouter·Groq 응답은 0원으로 정산됩니다. `gpt-4o-mini`는 입력 100만 토큰당 $0.15, 출력 $0.60으로 계산합니다. `OPENAI_INPUT_USD_PER_MILLION`과 `OPENAI_OUTPUT_USD_PER_MILLION`으로 더 높은 단가를 줄 수 있지만, 알려진 모델은 그 공식 단가보다 낮게 계산하지 않습니다. 단가 표에 없는 `OPENAI_MODEL`은 두 값을 모두 넣기 전에는 호출하지 않습니다.
 
 `DATABASE_URL`의 암호를 포함한 전체 주소를 Key와 Value 두 칸에 나누지 말고, Key=`DATABASE_URL`, Value=전체 URL 한 줄로 저장합니다. 저장 후 Deploy를 실행합니다. 컨테이너 시작 시 DB migration과 정적 파일 수집을 실행하고 Gunicorn으로 서버를 띄웁니다. Health Check Path는 `/api/health/`로 지정합니다.
 
