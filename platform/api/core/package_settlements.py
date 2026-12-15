@@ -1,6 +1,7 @@
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import F
 from .operations_metrics import balances
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -8,6 +9,12 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
 from .models import Partner, PartnerBooking, PartnerPackageSettlement as Entry
+
+
+def _invalid_booking_link(row, booking):
+    if booking is None:
+        return row.booking_id is not None or row.reference.startswith("um-")
+    return row.booking_id != booking.pk or row.partner_id != booking.partner_id
 
 
 @require_http_methods(["GET", "POST"])
@@ -27,6 +34,8 @@ def settlement_view(request, site):
             linked = get_object_or_404(rows,pk=key).booking_id
             booking = get_object_or_404(PartnerBooking.objects.select_for_update(),pk=linked,partner__in=shops) if linked else None
             row = get_object_or_404(rows.select_for_update(),pk=key)
+            if _invalid_booking_link(row, booking):
+                return HttpResponse("예약 연결을 확인할 수 없습니다. 본사에 주문번호를 알려 주세요.", status=409)
             allowed = {(S.OPEN,S.DUE),(S.DUE,S.RECEIVED)}
             if not row.reference.startswith("um-") and not linked:
                 allowed.add((S.OPEN,S.VOID))
@@ -38,6 +47,8 @@ def settlement_view(request, site):
                         return HttpResponse("예약 상태를 확인하세요.",status=409)
                     booking.status = "completed"
                     booking.save(update_fields=["status","updated_at"])
+                    from .push import send_booking_status_notification
+                    transaction.on_commit(lambda: send_booking_status_notification(booking), robust=True)
                 row.completed_at = timezone.now()
             if action == S.RECEIVED:
                 if request.POST.get("verified") != "on":
@@ -56,11 +67,14 @@ def settlement_view(request, site):
         ordering = ("booking__scheduled_at", "pk")
     elif state == "due":
         ordering = ("completed_at", "pk")
+    page = Paginator(rows.select_related("partner","booking","booking__vehicle").order_by(*ordering),30).get_page(request.GET.get("page"))
+    for row in page:
+        row.invalid_booking_link = _invalid_booking_link(row, row.booking)
     request.current_app = site.name
     return render(request,"core/package_settlements.html",{
         **site.each_context(request),"title":"오일·필터 선결제 정산",**totals,
         "states":S.choices,"state":state if state in S.values else "",
-        "page":Paginator(rows.select_related("partner","booking","booking__vehicle").order_by(*ordering),30).get_page(request.GET.get("page"))
+        "page":page,
     })
 
 
@@ -73,7 +87,7 @@ def upcoming(request):
         raise PermissionDenied
     rows = Entry.objects.filter(partner_id__in=shops)
     now = timezone.now()
-    latest = rows.filter(state="open", booking__scheduled_at__gte=now).select_related(
+    latest = rows.filter(state="open", booking__scheduled_at__gte=now, booking__partner_id=F("partner_id")).select_related(
         "booking","partner").order_by("booking__scheduled_at","pk")[:5]
     return JsonResponse({**balances(rows),"recent":[
         {"shop":str(row.partner),"time":timezone.localtime(row.booking.scheduled_at).strftime("%m.%d %H:%M"),

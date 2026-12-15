@@ -4,6 +4,7 @@ from firebase_admin import credentials, messaging
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.urls import reverse
+from django.utils import timezone
 from .models import PartnerStaff, WebPushSubscription
 
 logger = logging.getLogger(__name__)
@@ -80,7 +81,7 @@ def send_partner_web_push(booking, *, cancelled=False):
 
     action = "예약 취소" if cancelled else "새 예약 요청"
     title = f"{action} · {booking.partner.name}" + (f" · {booking.partner.branch_label}" if booking.partner.branch_label else "")
-    body = f"{booking.scheduled_at:%m월 %d일 %H:%M} · {booking.service_type}"
+    body = f"{timezone.localtime(booking.scheduled_at):%m월 %d일 %H:%M} · {booking.service_type}"
     payload = json.dumps({
         "title": title,
         "body": body,
@@ -125,7 +126,7 @@ def send_booking_notification(booking):
     message = messaging.MulticastMessage(
         notification=messaging.Notification(
             title=f"새 예약 요청 · {booking.partner.name}" + (f" · {booking.partner.branch_label}" if booking.partner.branch_label else ""),
-            body=f"{booking.partner.region + ' · ' if booking.partner.region else ''}{booking.scheduled_at:%m월 %d일 %H:%M} · {booking.service_type}",
+            body=f"{booking.partner.region + ' · ' if booking.partner.region else ''}{timezone.localtime(booking.scheduled_at):%m월 %d일 %H:%M} · {booking.service_type}",
         ),
         data={"type": "partner_booking", "booking_id": str(booking.pk)},
         tokens=devices,
@@ -143,7 +144,7 @@ def send_booking_status_notification(booking):
     message = messaging.MulticastMessage(
         notification=messaging.Notification(
             title=f"예약 상태 변경 · {booking.partner.name}" + (f" · {booking.partner.branch_label}" if booking.partner.branch_label else ""),
-            body=f"{booking.scheduled_at:%m월 %d일 %H:%M} · {status_text}",
+            body=f"{timezone.localtime(booking.scheduled_at):%m월 %d일 %H:%M} · {status_text}",
         ),
         data={"type": "partner_booking_status", "booking_id": str(booking.pk), "status": booking.status},
         tokens=[device.installation_id for device in devices],
@@ -163,7 +164,7 @@ def send_booking_schedule_notification(booking):
     message = messaging.MulticastMessage(
         notification=messaging.Notification(
             title=f"예약 일정 변경 · {booking.partner.name}" + (f" · {booking.partner.branch_label}" if booking.partner.branch_label else ""),
-            body=f"{booking.scheduled_at:%m월 %d일 %H:%M} · {booking.service_type} · 예상 {duration.strip()}",
+            body=f"{timezone.localtime(booking.scheduled_at):%m월 %d일 %H:%M} · {booking.service_type} · 예상 {duration.strip()}",
         ),
         data={"type": "partner_booking_status", "booking_id": str(booking.pk), "status": booking.status},
         tokens=[device.installation_id for device in devices],
@@ -185,7 +186,7 @@ def send_booking_cancel_notification(booking):
     message = messaging.MulticastMessage(
         notification=messaging.Notification(
             title=f"예약 취소 · {booking.partner.name}" + (f" · {booking.partner.branch_label}" if booking.partner.branch_label else ""),
-            body=f"{booking.partner.region + ' · ' if booking.partner.region else ''}{booking.scheduled_at:%m월 %d일 %H:%M} · {booking.service_type}",
+            body=f"{booking.partner.region + ' · ' if booking.partner.region else ''}{timezone.localtime(booking.scheduled_at):%m월 %d일 %H:%M} · {booking.service_type}",
         ),
         data={"type": "partner_booking_status", "booking_id": str(booking.pk), "status": booking.status},
         tokens=devices,

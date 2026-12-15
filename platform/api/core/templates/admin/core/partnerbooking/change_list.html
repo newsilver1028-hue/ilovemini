@@ -28,7 +28,7 @@
     </div>
     <nav class="partner-calendar-nav" aria-label="월 이동">
       <a href="?scheduled_at__year={{ partner_calendar_prev|slice:':4' }}&amp;scheduled_at__month={{ partner_calendar_prev|slice:'5:' }}{% if partner_calendar_status %}&amp;status={{ partner_calendar_status|urlencode }}{% endif %}" aria-label="이전 달">‹</a>
-      <a href="?scheduled_at__year={{ partner_calendar_month|date:'Y' }}&amp;scheduled_at__month={{ partner_calendar_month|date:'n' }}{% if partner_calendar_status %}&amp;status={{ partner_calendar_status|urlencode }}{% endif %}" class="partner-calendar-today">이번 달</a>
+      <a href="?scheduled_at__year={% now 'Y' %}&amp;scheduled_at__month={% now 'n' %}{% if partner_calendar_status %}&amp;status={{ partner_calendar_status|urlencode }}{% endif %}" class="partner-calendar-today">이번 달</a>
       <a href="?scheduled_at__year={{ partner_calendar_next|slice:':4' }}&amp;scheduled_at__month={{ partner_calendar_next|slice:'5:' }}{% if partner_calendar_status %}&amp;status={{ partner_calendar_status|urlencode }}{% endif %}" aria-label="다음 달">›</a>
     </nav>
   </div>

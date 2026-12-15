@@ -1,11 +1,28 @@
+from copy import copy
 from datetime import date, datetime, time, timedelta
 
 from django import template
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 register = template.Library()
+
+
+def _month_rows(cl, request, field_name):
+    day = f"{field_name}__day"
+    if request is None or day not in request.GET:
+        return cl.queryset
+    # Reapply the admin's filters and search to its original scoped queryset.
+    # Keep the actual list and its filter links on the selected day.
+    month = copy(cl)
+    month.params = cl.params.copy()
+    month.params.pop(day, None)
+    month.filter_params = {key: list(values) for key, values in cl.filter_params.items() if key != day}
+    month_request = copy(request)
+    month_request.GET = request.GET.copy()
+    month_request.GET.pop(day)
+    return month.get_queryset(month_request)
 
 
 @register.inclusion_tag("admin/core/admin_mini_calendar.html", takes_context=True)
@@ -39,12 +56,15 @@ def mini_admin_calendar(context, cl):
         if model_field.get_internal_type() == "DateTimeField":
             lower = timezone.make_aware(datetime.combine(month_start, time.min))
             upper = timezone.make_aware(datetime.combine(next_month, time.min))
+            day_expression = TruncDate(field_name)
         else:
             lower, upper = month_start, next_month
+            day_expression = F(field_name)
         grouped = (
-            cl.queryset.filter(**{f"{field_name}__gte": lower, f"{field_name}__lt": upper})
+            _month_rows(cl, request, field_name)
+            .filter(**{f"{field_name}__gte": lower, f"{field_name}__lt": upper})
             .order_by()
-            .annotate(_calendar_day=TruncDate(field_name))
+            .annotate(_calendar_day=day_expression)
             .values("_calendar_day")
         )
         annotations = {"_count": Count("pk")}

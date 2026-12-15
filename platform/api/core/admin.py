@@ -13,10 +13,12 @@ from django.contrib.auth.hashers import make_password
 from django.db import models, transaction
 from django.db.models import IntegerField, OuterRef, Subquery, Sum, Value
 from django.db.models import Count
-from django.db.models.functions import Coalesce, TruncDate
+from django.db.models.functions import Coalesce
 from django.http import JsonResponse
 from django.urls import path, reverse
 from django.utils import timezone
+from .operations_metrics import BookingAttentionFilter, ShopSegment, PROFILE_FIELDS, broken_orders
+from .access_decisions import AccessDecisionForm, approval_error
 from .member_display import member_nickname, member_label, MemberAutocompleteView, MemberAutocompleteSelect
 
 from .models import (
@@ -45,7 +47,6 @@ class AdminCalendarMixin:
     """Add date pickers to forms and a small date browser to each model list."""
 
     change_list_template = "admin/core/change_list_with_calendar.html"
-    calendar_weekdays = ("월", "화", "수", "목", "금", "토", "일")
 
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         field = super().formfield_for_dbfield(db_field, request, **kwargs)
@@ -62,95 +63,6 @@ class AdminCalendarMixin:
             field.widget = AdminDateWidget(attrs=attrs)
         return field
 
-    def _calendar_date_field(self):
-        if self.date_hierarchy:
-            try:
-                field = self.model._meta.get_field(self.date_hierarchy)
-                if isinstance(field, models.DateField):
-                    return field
-            except LookupError:
-                pass
-        return next((field for field in self.model._meta.fields if isinstance(field, models.DateField)), None)
-
-    def _calendar_context(self, request):
-        date_field = self._calendar_date_field()
-        if date_field is None:
-            return {"show_calendar": False}
-
-        today = timezone.localdate()
-        try:
-            year = int(request.GET.get("calendar_year", today.year))
-            month = int(request.GET.get("calendar_month", today.month))
-            if month < 1 or month > 12 or year < 1900 or year > 9998:
-                raise ValueError
-        except (TypeError, ValueError):
-            year, month = today.year, today.month
-
-        month_start = date(year, month, 1)
-        next_month = date(year + (month == 12), 1 if month == 12 else month + 1, 1)
-        previous_month = date(year - (month == 1), 12 if month == 1 else month - 1, 1)
-        grid_start = month_start - timedelta(days=month_start.weekday())
-        field_name = date_field.name
-        queryset = self.get_queryset(request)
-
-        if isinstance(date_field, models.DateTimeField):
-            start_at = timezone.make_aware(datetime.combine(month_start, time.min), timezone.get_current_timezone())
-            end_at = timezone.make_aware(datetime.combine(next_month, time.min), timezone.get_current_timezone())
-            queryset = queryset.filter(**{f"{field_name}__gte": start_at, f"{field_name}__lt": end_at})
-            daily_counts = {
-                row["calendar_day"]: row["count"]
-                for row in queryset.annotate(
-                    calendar_day=TruncDate(field_name, tzinfo=timezone.get_current_timezone())
-                ).values("calendar_day").annotate(count=Count("pk"))
-            }
-            date_filter = f"{field_name}__date"
-        else:
-            queryset = queryset.filter(**{f"{field_name}__gte": month_start, f"{field_name}__lt": next_month})
-            daily_counts = {
-                row[field_name]: row["count"]
-                for row in queryset.values(field_name).annotate(count=Count("pk"))
-            }
-            date_filter = f"{field_name}__exact"
-
-        def calendar_url(*, target_month=None, target_day=None):
-            params = request.GET.copy()
-            for key in list(params):
-                if key in {"calendar_year", "calendar_month", "p"} or key.startswith(f"{field_name}__"):
-                    params.pop(key, None)
-            if target_month:
-                params["calendar_year"] = str(target_month.year)
-                params["calendar_month"] = str(target_month.month)
-            if target_day:
-                params[date_filter] = target_day.isoformat()
-            suffix = params.urlencode()
-            return f"{request.path}?{suffix}" if suffix else request.path
-
-        weeks = []
-        current_day = grid_start
-        while len(weeks) < 6:
-            week = []
-            for _ in range(7):
-                week.append({
-                    "date": current_day,
-                    "in_month": current_day.month == month_start.month,
-                    "is_today": current_day == today,
-                    "count": daily_counts.get(current_day, 0),
-                    "url": calendar_url(target_month=month_start, target_day=current_day),
-                })
-                current_day += timedelta(days=1)
-            weeks.append(week)
-
-        return {
-            "show_calendar": True,
-            "calendar_month": month_start,
-            "calendar_field_label": date_field.verbose_name,
-            "calendar_prev_url": calendar_url(target_month=previous_month),
-            "calendar_today_url": calendar_url(target_month=today.replace(day=1)),
-            "calendar_next_url": calendar_url(target_month=next_month),
-            "calendar_weeks": weeks,
-            "calendar_weekdays": self.calendar_weekdays,
-        }
-
     def get_changelist_instance(self, request):
         changelist = super().get_changelist_instance(request)
         if not self.has_change_permission(request):
@@ -163,7 +75,7 @@ class AdminCalendarMixin:
             # Django builds "Select %s to view" for read-only models. Use the
             # plain model label in both the page heading and browser tab title.
             context["title"] = str(self.model._meta.verbose_name_plural)
-        context.update(self._calendar_context(request))
+        # The calendar template tag uses the permission-filtered ChangeList.
         return super().changelist_view(request, extra_context=context)
 
 
@@ -242,6 +154,8 @@ class PartnerAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if "service_categories" not in self.fields:
+            return
         existing = self.initial.get("service_categories", [])
         options = list(PartnerServiceCategoryOption.objects.filter(is_active=True).values_list("name", flat=True))
         if isinstance(existing, list):
@@ -457,10 +371,10 @@ class PointTransactionAdmin(AdminCalendarMixin, admin.ModelAdmin):
             return "연결된 정비 기록 없음"
         vehicle = entry.vehicle
         title = f"{entry.entry_date:%Y-%m-%d} · {vehicle.plate_number or '번호 미등록'} · {entry.get_kind_display()}"
-        odometer = f"{entry.odometer_km:,}" if entry.odometer_km is not None else "주행거리 미등록"
+        odometer = f"{entry.odometer_km:,}km" if entry.odometer_km is not None else "주행거리 미등록"
         amount = f"{entry.amount_krw:,}"
         return format_html(
-            '<a href="{}">{} · {}원 · {}km</a>',
+            '<a href="{}">{} · {}원 · {}</a>',
             reverse("admin:core_ledgerentry_change", args=[entry.pk]),
             title, amount, odometer,
         )
@@ -472,11 +386,11 @@ class PointTransactionAdmin(AdminCalendarMixin, admin.ModelAdmin):
             return "연결된 포인트 사용 요청 없음"
         lines = []
         for point_request in requests:
-            completed = point_request.completed_at.strftime("%Y-%m-%d %H:%M:%S") if point_request.completed_at else "미완료"
+            completed = timezone.localtime(point_request.completed_at).strftime("%Y-%m-%d %H:%M:%S") if point_request.completed_at else "미완료"
             label = (
                 f"{point_request.partner.name} · {point_request.get_status_display()} · "
                 f"요청 {point_request.points_requested:,}P · 결제 {point_request.payment_amount_krw:,}원 · "
-                f"요청 {point_request.created_at:%Y-%m-%d %H:%M:%S} · 완료 {completed}"
+                f"요청 {timezone.localtime(point_request.created_at):%Y-%m-%d %H:%M:%S} · 완료 {completed}"
             )
             lines.append(format_html(
                 '<a href="{}">{}</a>',
@@ -587,12 +501,30 @@ class PartnerImageAdmin(AdminCalendarMixin, admin.ModelAdmin):
     fields = ("partner", "upload", "caption", "display_order")
 
 
-from .operations_metrics import BookingAttentionFilter, ShopSegment
 
 @admin.register(Partner)
 class PartnerAdmin(AdminCalendarMixin, admin.ModelAdmin):
     form = PartnerAdminForm
-    list_display = ("name", "branch_label", "region", "is_active", "is_sponsored", "display_order")
+
+    def get_list_display(self, request):
+        columns = super().get_list_display(request)
+        return (*columns, "schedule_link") if request.user.is_superuser else columns
+
+    @admin.display(description="주간 예약")
+    def schedule_link(self, obj):
+        if not obj.is_active:
+            return "비활성"
+        return format_html(
+            '<a href="{}?partner_id__exact={}">예약 시간 관리</a>',
+            reverse("partner_admin:core_partnerweeklyschedule_changelist"), obj.pk,
+        )
+
+    @admin.display(description="앱 안내 누락")
+    def profile_check(self, obj):
+        missing = [label for key, label in PROFILE_FIELDS.items() if not getattr(obj, key).strip()]
+        return " · ".join(missing) if missing else "입력 완료"
+
+    list_display = ("name", "branch_label", "region", "profile_check", "is_active", "is_sponsored", "display_order")
     list_editable = ("is_active", "is_sponsored", "display_order")
     list_filter = (ShopSegment, "is_active", "is_sponsored", "region")
     search_fields = ("name", "branch_label", "region", "description", "address")
@@ -629,9 +561,10 @@ class PartnerAdmin(AdminCalendarMixin, admin.ModelAdmin):
 
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj, **kwargs)
-        form.base_fields["service_categories"].widget.attrs["data-add-url"] = reverse(
-            "admin:core_partner_add_service_category"
-        )
+        if "service_categories" in form.base_fields:
+            form.base_fields["service_categories"].widget.attrs["data-add-url"] = reverse(
+                "admin:core_partner_add_service_category"
+            )
         return form
 
     def add_service_category(self, request):
@@ -668,9 +601,40 @@ class PartnerBookingStatusFilter(admin.SimpleListFilter):
         return queryset.filter(status=self.value()) if self.value() else queryset
 
 
+BOOKING_CHANGES = {
+    PartnerBooking.Status.REQUESTED: {PartnerBooking.Status.CONFIRMED, PartnerBooking.Status.REJECTED},
+    PartnerBooking.Status.CONFIRMED: {PartnerBooking.Status.COMPLETED},
+}
+
+
+class CentralBookingForm(forms.ModelForm):
+    booking_version = forms.CharField(widget=forms.HiddenInput, label="", required=False)
+
+    class Meta:
+        model = PartnerBooking
+        fields = ("status", "partner_note")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance.pk and "status" in self.fields:
+            self.initial["booking_version"] = self.instance.updated_at.isoformat()
+            current = self.instance.status
+            allowed = {current} | BOOKING_CHANGES.get(current, set())
+            self.fields["status"].choices = [(v, label) for v, label in PartnerBooking.Status.choices if v in allowed]
+
+    def clean(self):
+        data = super().clean()
+        if self.instance.pk:
+            current = PartnerBooking.objects.select_for_update().get(pk=self.instance.pk)
+            if data.get("booking_version") != current.updated_at.isoformat():
+                raise forms.ValidationError("예약이 변경되었습니다. 새로고침 후 최신 상태를 확인하세요.")
+        return data
+
+
 @admin.register(PartnerBooking)
 class PartnerBookingAdmin(AdminCalendarMixin, admin.ModelAdmin):
     """Central operator view; partner staff remain scoped to their own bookings."""
+    form = CentralBookingForm
     list_display = (
         "booking_details", "status",
     )
@@ -689,7 +653,7 @@ class PartnerBookingAdmin(AdminCalendarMixin, admin.ModelAdmin):
     fields = (
         "partner_name", "member_name", "vehicle_registration", "contact_phone",
         "requested_at", "scheduled_at", "service_type", "customer_note", "cancellation_summary",
-        "status", "partner_note",
+        "status", "partner_note", "booking_version",
     )
     readonly_fields = (
         "partner_name", "member_name", "vehicle_registration", "contact_phone",
@@ -746,14 +710,18 @@ class PartnerBookingAdmin(AdminCalendarMixin, admin.ModelAdmin):
             '<div><b>업체 메모</b> {}</div>'
             '<div class="booking-admin-cancellation"><b>취소 사유</b> {}</div>'
             '</div>',
-            obj.scheduled_at.strftime("%Y-%m-%d %H:%M"),
-            f"{obj.partner.name}{branch}", member_name, vehicle,
+            timezone.localtime(obj.scheduled_at).strftime("%Y-%m-%d %H:%M"),
+            f"{obj.partner.name}{branch}" + ("" if obj.partner.is_active else " (비활성 업체)"), member_name, vehicle,
             obj.contact_phone or "미등록", obj.service_type,
             customer_note, partner_note, cancellation,
         )
 
     def changelist_view(self, request, extra_context=None):
         extra_context = extra_context or {}
+        response = super().changelist_view(request, extra_context=extra_context)
+        cl = getattr(response, "context_data", {}).get("cl")
+        if not cl:
+            return response
         selected_day = None
         try:
             year = int(request.GET["scheduled_at__year"])
@@ -766,16 +734,26 @@ class PartnerBookingAdmin(AdminCalendarMixin, admin.ModelAdmin):
         if selected_day:
             day_start = timezone.make_aware(datetime.combine(selected_day, time.min), timezone.get_current_timezone())
             day_end = day_start + timedelta(days=1)
-            bookings = self.get_queryset(request).filter(
-                scheduled_at__gte=day_start, scheduled_at__lt=day_end,
-            ).order_by("scheduled_at", "partner__name", "pk")
+            bookings = cl.queryset.order_by("scheduled_at", "partner__name", "pk")
+            report = {"day": selected_day, "bookings": bookings, "booking_count": bookings.count()}
+            response.context_data["booking_day_report"] = report
+            # The booking list alone does not grant access to point and ledger data.
+            if not all(self.admin_site.get_model_admin(model).has_view_or_change_permission(request)
+                       for model in (LedgerEntry, PointTransaction, PointRedemptionRequest)):
+                return response
+            report["show_finance"] = True
+            # Financial records have no booking status. Respect the store filter;
+            # search and booking status only narrow the booking list.
+            stores = request.GET.getlist("partner__id__exact")
+            scope = {"partner_id__in": stores} if stores else {}
             entries = list(LedgerEntry.objects.filter(
+                **scope,
                 source=LedgerEntry.Source.PARTNER,
                 entry_date=selected_day,
                 partner__isnull=False,
             ).select_related("partner", "vehicle").order_by("partner__name", "-created_at"))
             transactions = PointTransaction.objects.filter(
-                partner__isnull=False,
+                **scope, partner__isnull=False,
                 created_at__gte=day_start,
                 created_at__lt=day_end,
             ).select_related("partner", "user").order_by("partner__name", "-created_at")
@@ -834,7 +812,7 @@ class PartnerBookingAdmin(AdminCalendarMixin, admin.ModelAdmin):
                     totals["refunded"] += transaction_record.points_delta
                 totals["transactions"].append(transaction_record)
             redemptions = PointRedemptionRequest.objects.filter(
-                status=PointRedemptionRequest.Status.COMPLETED,
+                **scope, status=PointRedemptionRequest.Status.COMPLETED,
                 completed_at__gte=day_start,
                 completed_at__lt=day_end,
             ).select_related("partner", "member").order_by("partner__name", "-completed_at")
@@ -848,13 +826,8 @@ class PartnerBookingAdmin(AdminCalendarMixin, admin.ModelAdmin):
                 totals["redemption_net"] += max(redemption.payment_amount_krw - redemption.points_requested, 0)
                 totals["redemption_count"] += 1
                 totals["redemptions"].append(redemption)
-            extra_context["booking_day_report"] = {
-                "day": selected_day,
-                "bookings": bookings,
-                "booking_count": bookings.count(),
-                "partners": sorted(partner_totals.values(), key=lambda item: item["partner"].name),
-            }
-            for report in extra_context["booking_day_report"]["partners"]:
+            report["partners"] = sorted(partner_totals.values(), key=lambda item: item["partner"].name)
+            for report in report["partners"]:
                 report["payment_total_display"] = f'{report["payment_total"]:,}'
                 report["gross_total_display"] = f'{report["gross_total"]:,}'
                 report["points_offset_total_display"] = f'{report["points_offset_total"]:,}'
@@ -863,7 +836,7 @@ class PartnerBookingAdmin(AdminCalendarMixin, admin.ModelAdmin):
                 report["earned_display"] = f'{report["earned"]:,}'
                 report["spent_display"] = f'{report["spent"]:,}'
                 report["refunded_display"] = f'{report["refunded"]:,}'
-        return super().changelist_view(request, extra_context=extra_context)
+        return response
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related(
@@ -880,11 +853,7 @@ class PartnerBookingAdmin(AdminCalendarMixin, admin.ModelAdmin):
         previous_status = PartnerBooking.objects.select_for_update().filter(pk=obj.pk).values_list("status", flat=True).first() if change else None
         if change and obj.status == "completed" and getattr(getattr(obj,"prepaid_settlement",None),"state",None) in ("void","review"):
             raise PermissionDenied("결제 상태를 먼저 확인하세요.")
-        allowed = {
-            PartnerBooking.Status.REQUESTED: {PartnerBooking.Status.CONFIRMED, PartnerBooking.Status.REJECTED},
-            PartnerBooking.Status.CONFIRMED: {PartnerBooking.Status.COMPLETED},
-        }
-        if change and obj.status != previous_status and obj.status not in allowed.get(previous_status, set()):
+        if change and obj.status != previous_status and obj.status not in BOOKING_CHANGES.get(previous_status, set()):
             raise PermissionDenied("현재 예약 상태에서 선택할 수 없는 변경입니다.")
         super().save_model(request, obj, form, change)
         if change and obj.status != previous_status:
@@ -913,8 +882,26 @@ class PartnerReviewAdmin(AdminCalendarMixin, admin.ModelAdmin):
     date_hierarchy = "created_at"
 
 
+class StaffPermissionsForm(forms.ModelForm):
+    class Meta:
+        model = PartnerStaff
+        fields = "__all__"
+        help_texts = {"is_active": "업체와 담당자가 모두 활성 상태여야 합니다. 활성 담당자는 예약 관리 또는 정비기록 인증 권한이 필요합니다."}
+
+    def clean(self):
+        data = super().clean()
+        if data.get("is_active") and not (data.get("can_manage_bookings") or data.get("can_verify_records")):
+            raise forms.ValidationError("활성 담당자는 예약 관리 또는 정비기록 인증 권한을 하나 이상 선택하세요.")
+        return data
+
+
 @admin.register(PartnerStaff)
 class PartnerStaffAdmin(AdminCalendarMixin, admin.ModelAdmin):
+    form = StaffPermissionsForm
+
+    def get_changelist_form(self, request, **kwargs):
+        return super().get_changelist_form(request, form=StaffPermissionsForm, **kwargs)
+
     autocomplete_fields = ("user",)
 
     def get_urls(self):
@@ -945,7 +932,8 @@ class PartnerStaffAdmin(AdminCalendarMixin, admin.ModelAdmin):
 
 @admin.register(PartnerAccessRequest)
 class PartnerAccessRequestAdmin(AdminCalendarMixin, admin.ModelAdmin):
-    list_display = ("partner", "member_account", "status", "created_at", "reviewed_by", "reviewed_at")
+    form = AccessDecisionForm
+    list_display = ("partner", "member_account", "status", "can_manage_bookings", "can_verify_records", "created_at", "reviewed_by", "reviewed_at")
     list_filter = ("status", "partner", "created_at")
     search_fields = (
         "partner__name", "partner__branch_label", "user__username", "user__email",
@@ -964,7 +952,7 @@ class PartnerAccessRequestAdmin(AdminCalendarMixin, admin.ModelAdmin):
         return self.has_module_permission(request)
 
     def has_change_permission(self, request, obj=None):
-        return self.has_module_permission(request)
+        return self.has_module_permission(request) and (obj is None or obj.status == PartnerAccessRequest.Status.PENDING)
 
     def has_add_permission(self, request):
         return False
@@ -972,56 +960,62 @@ class PartnerAccessRequestAdmin(AdminCalendarMixin, admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
-    def changelist_view(self, request, extra_context=None):
-        if not request.GET:
-            query = request.GET.copy()
-            query["status__exact"] = PartnerAccessRequest.Status.PENDING
-            return HttpResponseRedirect(f"{request.path}?{query.urlencode()}")
-        return super().changelist_view(request, extra_context)
-
     @admin.display(description="네이버 회원", ordering="user__naver_identity__nickname")
     def member_account(self, obj):
         return member_nickname(obj.user)
 
     def _apply_decision(self, request, obj, status):
         obj.status = status
-        obj.reviewed_by = request.user
-        obj.reviewed_at = timezone.now()
-        obj.save(update_fields=("status", "reviewed_by", "reviewed_at", "updated_at"))
+        pending = status == PartnerAccessRequest.Status.PENDING
+        obj.reviewed_by = None if pending else request.user
+        obj.reviewed_at = None if pending else timezone.now()
+        obj.save(update_fields=("status", "reviewed_by", "reviewed_at", "updated_at",
+                                "can_verify_records", "can_manage_bookings"))
         if status == PartnerAccessRequest.Status.APPROVED:
-            PartnerStaff.objects.update_or_create(
-                partner=obj.partner,
-                user=obj.user,
-                defaults={
-                    "can_manage_bookings": obj.can_manage_bookings,
-                    "can_verify_records": obj.can_verify_records,
-                    "is_active": True,
-                },
+            assign_member_grade(
+                request.user, obj.user, "partner", partner=obj.partner,
+                can_manage_bookings=obj.can_manage_bookings,
+                can_verify_records=obj.can_verify_records,
             )
-        else:
-            PartnerStaff.objects.filter(partner=obj.partner, user=obj.user).update(is_active=False)
 
     def save_model(self, request, obj, form, change):
-        super().save_model(request, obj, form, change)
         self._apply_decision(request, obj, obj.status)
 
-    @admin.action(description="선택한 신청 승인 및 업체 담당자 권한 부여")
+    @transaction.atomic
+    def _decide_pending(self, request, queryset, status):
+        if not self.has_change_permission(request):
+            raise PermissionDenied
+        processed = 0
+        skipped = 0
+        reasons = set()
+        # Recheck the submitted rows under lock. Never reopen a past decision.
+        rows = PartnerAccessRequest.objects.filter(pk__in=queryset.values("pk")).select_for_update()
+        for obj in rows.order_by("user_id", "pk"):
+            if obj.status != PartnerAccessRequest.Status.PENDING:
+                skipped += 1
+                reasons.add("이미 처리된 신청입니다.")
+                continue
+            if status == PartnerAccessRequest.Status.APPROVED:
+                reason = approval_error(obj, obj.can_manage_bookings, obj.can_verify_records)
+                if reason:
+                    skipped += 1
+                    reasons.add(reason)
+                    continue
+            self._apply_decision(request, obj, status)
+            self.log_change(request, obj, f"업체 권한 신청 {obj.get_status_display()}")
+            processed += 1
+        if processed:
+            self.message_user(request, f"{processed}건을 {status.label} 처리했습니다.", messages.SUCCESS)
+        if skipped:
+            self.message_user(request, f"{skipped}건 제외 · " + " ".join(sorted(reasons)), messages.WARNING)
+
+    @admin.action(description="권한을 지정한 대기 신청 승인")
     def approve_selected(self, request, queryset):
-        from django.db import transaction
+        self._decide_pending(request, queryset, PartnerAccessRequest.Status.APPROVED)
 
-        with transaction.atomic():
-            for obj in queryset.select_related("partner", "user"):
-                self._apply_decision(request, obj, PartnerAccessRequest.Status.APPROVED)
-        self.message_user(request, f"{queryset.count()}건을 승인하고 선택한 업체 담당자로 등록했습니다.", messages.SUCCESS)
-
-    @admin.action(description="선택한 신청 반려")
+    @admin.action(description="선택한 대기 신청 반려")
     def reject_selected(self, request, queryset):
-        from django.db import transaction
-
-        with transaction.atomic():
-            for obj in queryset.select_related("partner", "user"):
-                self._apply_decision(request, obj, PartnerAccessRequest.Status.REJECTED)
-        self.message_user(request, f"{queryset.count()}건의 신청을 반려했습니다.", messages.SUCCESS)
+        self._decide_pending(request, queryset, PartnerAccessRequest.Status.REJECTED)
 
 
 @admin.register(Offer)
@@ -1136,6 +1130,12 @@ def grade_action(code):
 
 
 class PartnerGradeAssignmentForm(forms.Form):
+    def clean(self):
+        data = super().clean()
+        if not (data.get("can_manage_bookings") or data.get("can_verify_records")):
+            raise forms.ValidationError("예약 관리 또는 정비기록 인증 권한을 하나 이상 선택하세요.")
+        return data
+
     partner = forms.ModelChoiceField(
         label="소속 업체",
         queryset=Partner.objects.filter(is_active=True).order_by("name", "id"),
@@ -1413,7 +1413,7 @@ for _model, _label in _MODEL_LABELS.items():
             _field.verbose_name = _FIELD_LABELS[_field.name]
 PartnerStaff._meta.get_field("can_verify_records").help_text = "담당자가 앱에서 QR로 차량을 조회하고 업체 인증 정비기록을 등록할 수 있습니다."
 PartnerStaff._meta.get_field("can_manage_bookings").help_text = "소속 업체의 예약을 확인하고 처리할 수 있습니다."
-PartnerStaff._meta.get_field("is_active").help_text = "활성화하면 해당 계정에 협력업체 등급을 부여하고 업체 관리자 네이버 로그인을 허용합니다. 회원 등급 목록에서 업체와 담당 권한을 한 번에 지정할 수도 있습니다. 업체별 자료는 연결된 업체만 조회할 수 있습니다."
+PartnerStaff._meta.get_field("is_active").help_text = "담당자와 소속 업체가 모두 활성화되어야 협력업체 등급으로 인식합니다."
 PartnerAdminForm.base_fields["service_categories"].label = "서비스 분야"
 admin.site.index_title = "운영 대시보드"
 
@@ -1675,9 +1675,11 @@ class OilStateFilter(admin.SimpleListFilter):
     parameter_name = "status__exact"
 
     def lookups(self, request, model_admin):
-        return [*OilOrder._meta.get_field("status").choices, ("expired","결제 만료")]
+        return [*OilOrder._meta.get_field("status").choices, ("expired","결제 만료"), ("broken","결제 완료 · 예약·정산 연결 오류")]
 
     def queryset(self, request, queryset):
+        if self.value() == "broken":
+            return broken_orders(queryset)
         if self.value() == "expired":
             return queryset.filter(status="waiting",expires__lte=timezone.now())
         if self.value() == "waiting":
@@ -1699,6 +1701,9 @@ class OilOrderAdmin(admin.ModelAdmin):
     @admin.display(description="업체 정산")
     def settlement_label(self, obj):
         entry = getattr(obj.booking,"prepaid_settlement",None)
+        if obj.status == "paid" and (not entry or entry.partner_id != obj.partner_id
+                or obj.booking.partner_id != obj.partner_id or entry.reference != obj.reference):
+            return "예약·정산 연결 확인 필요"
         return f"{entry.get_state_display()} · {entry.total:,}원" if entry else "—"
 
     def changelist_view(self, request, extra_context=None):

@@ -78,12 +78,14 @@
 
     const filterMenus = () => {
       const query = input.value.trim().toLocaleLowerCase();
+      const words = query.split(/\s+/).filter(Boolean);
       let visibleCount = 0;
       sections.forEach((section) => {
         const items = [...section.querySelectorAll('.mini-menu-item')];
         let sectionCount = 0;
         items.forEach((item) => {
-          const matches = !query || (item.textContent + ' ' + section.querySelector('h2').textContent).toLocaleLowerCase().includes(query);
+          const label = (item.querySelector('.mini-menu-link').textContent + ' ' + section.querySelector('h2').textContent).toLocaleLowerCase().replace(/\s+/g, '');
+          const matches = words.every(word => label.includes(word));
           item.hidden = !matches;
           if (matches) sectionCount += 1;
         });
@@ -112,7 +114,6 @@
     });
   })();
 </script>
-</main>
 </div>
 {% endblock %}
 

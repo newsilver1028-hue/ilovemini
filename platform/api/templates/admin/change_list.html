@@ -51,7 +51,7 @@
         <div>
           <p class="partner-calendar-eyebrow">선택 날짜 상세</p>
           <h2>{{ booking_day_report.day|date:"Y년 n월 j일" }} 예약·정비·포인트 내역</h2>
-          <p>예약 {{ booking_day_report.booking_count }}건 · 결제·정비 합계는 업체가 등록한 기록 기준입니다. 이전 앱 기록은 결제 수단이 표시되지 않을 수 있습니다.</p>
+          <p>예약 {{ booking_day_report.booking_count }}건{% if booking_day_report.show_finance %} · 정비·포인트 집계에는 날짜와 업체 필터만 적용됩니다.{% endif %}</p>
         </div>
       </header>
 
@@ -71,6 +71,7 @@
         </article>
       {% empty %}<p class="booking-day-empty">선택한 날짜에 예약이 없습니다.</p>{% endfor %}
 
+      {% if booking_day_report.show_finance %}
       <h3>업체별 인증 정비·포인트 실적</h3>
       {% for report in booking_day_report.partners %}
         <article class="booking-day-card booking-finance-card">
@@ -97,6 +98,7 @@
           </ul></details>{% endif %}
         </article>
       {% empty %}<p class="booking-day-empty">선택한 날짜에 업체 인증 정비 또는 포인트 거래가 없습니다.</p>{% endfor %}
+      {% endif %}
     </section>
   {% endif %}
   <div id="content-main">

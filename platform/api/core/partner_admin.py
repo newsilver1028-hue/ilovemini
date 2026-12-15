@@ -226,7 +226,8 @@ class PartnerAdminSite(AdminSite):
             PartnerWorkOrder.Status.READY,
         ]
         from .models import PartnerPackageSettlement
-        upcoming = PartnerPackageSettlement.objects.filter(partner_id__in=partner_ids,state="open")
+        from .operations_metrics import valid_entries
+        upcoming = valid_entries(PartnerPackageSettlement.objects.filter(partner_id__in=partner_ids,state="open"))
         context["partner_dashboard"] = {
             "past_confirmed": bookings.filter(status="confirmed",scheduled_at__lt=timezone.now()).count(),
             "prepaid_expected": upcoming.aggregate(amount=Sum("labor")+Sum("filters"))["amount"] or 0,
@@ -260,7 +261,7 @@ class PartnerAdminSite(AdminSite):
                     "priority": priority, "sort_at": row.updated_at, "title": title,
                     "instruction": instruction,
                     "primary": " · ".join(value for value in (row.plate_number, row.vehicle_model) if value) or "차량 정보 미입력",
-                    "secondary": f"{row.contact_phone or '연락처 미등록'} · {row.updated_at:%m-%d %H:%M} 변경",
+                    "secondary": f"{row.contact_phone or '연락처 미등록'} · {timezone.localtime(row.updated_at):%m-%d %H:%M} 변경",
                     "url": reverse("partner_admin:core_partnerworkorder_change", args=[row.pk]),
                     "status": row.status,
                 })
@@ -277,7 +278,7 @@ class PartnerAdminSite(AdminSite):
                     booking.vehicle.plate_number if booking.vehicle else "",
                     booking.vehicle.model_name if booking.vehicle else booking.service_type,
                 ) if value) or "차량 정보 미입력",
-                "secondary": f"{booking.contact_phone or '연락처 미등록'} · {booking.requested_at:%m-%d %H:%M} 요청",
+                "secondary": f"{booking.contact_phone or '연락처 미등록'} · {timezone.localtime(booking.requested_at):%m-%d %H:%M} 요청",
                 "url": reverse("partner_admin:core_partnerbooking_change", args=[booking.pk]),
                 "status": "booking",
             })
@@ -573,7 +574,7 @@ class PartnerAdminSite(AdminSite):
 
         add_sheet("고객", ["업체", "고객명", "연락처", "이메일", "주소", "사업자번호", "메모", "관리 상태", "등록일"],
             PartnerCustomer.objects.filter(partner_id__in=partner_ids).select_related("partner").order_by("partner_id", "pk"),
-            lambda x: [x.partner.name, x.name, x.phone, x.email, x.address, x.business_number, x.notes, x.is_active, x.created_at.strftime("%Y-%m-%d")])
+            lambda x: [x.partner.name, x.name, x.phone, x.email, x.address, x.business_number, x.notes, x.is_active, timezone.localtime(x.created_at).strftime("%Y-%m-%d")])
         add_sheet("차량", ["업체", "고객", "연락처", "차량번호", "제조사", "차종", "연식", "차대번호", "최초등록일", "주행거리 km", "메모"],
             PartnerVehicle.objects.filter(partner_id__in=partner_ids).select_related("partner", "customer").order_by("partner_id", "pk"),
             lambda x: [x.partner.name, x.customer.name, x.customer.phone, x.plate_number, x.manufacturer, x.model_name, x.model_year or "", x.vin, x.first_registration_date.isoformat() if x.first_registration_date else "", x.current_odometer_km or "", x.notes])
@@ -582,7 +583,7 @@ class PartnerAdminSite(AdminSite):
             lambda x: [x.partner.name, x.sku, x.part_number, x.name, x.maker, x.unit, x.location, x.purchase_price_krw, x.sale_price_krw, x.stock_quantity, x.reorder_level, x.is_active])
         add_sheet("작업지시", ["작업번호", "업체", "접수일", "차량번호", "차량", "고객", "연락처", "주행거리 km", "상태", "견적상태", "견적금액", "최종금액", "수납", "작업자", "요청", "진단", "작업내용"],
             PartnerWorkOrder.objects.filter(partner_id__in=partner_ids).select_related("partner").order_by("partner_id", "pk"),
-            lambda x: [f"WO-{x.created_at:%y%m%d}-{x.pk:05d}", x.partner.name, x.created_at.strftime("%Y-%m-%d %H:%M"), x.plate_number, x.vehicle_model, x.customer_name, x.contact_phone, x.odometer_km or "", x.get_status_display(), x.get_quote_status_display(), x.quoted_total_krw, x.final_total_krw, x.paid_amount_krw, x.technician_name, x.customer_concern, x.inspection_notes, x.work_notes])
+            lambda x: [f"WO-{x.created_at:%y%m%d}-{x.pk:05d}", x.partner.name, timezone.localtime(x.created_at).strftime("%Y-%m-%d %H:%M"), x.plate_number, x.vehicle_model, x.customer_name, x.contact_phone, x.odometer_km or "", x.get_status_display(), x.get_quote_status_display(), x.quoted_total_krw, x.final_total_krw, x.paid_amount_krw, x.technician_name, x.customer_concern, x.inspection_notes, x.work_notes])
         add_sheet("정비항목", ["작업번호", "유형", "항목", "수량", "단위", "단가", "금액", "재고 부품"],
             PartnerWorkOrderLine.objects.filter(work_order__partner_id__in=partner_ids).select_related("work_order", "part").order_by("work_order_id", "pk"),
             lambda x: [x.work_order_id, x.get_kind_display(), x.description, str(x.quantity), x.unit, x.unit_price_krw, x.amount_krw, x.part.name if x.part_id else ""])
@@ -591,13 +592,13 @@ class PartnerAdminSite(AdminSite):
             lambda x: [x.partner.name, x.purchased_at.isoformat(), x.invoice_number, x.supplier.name, x.part.name, x.quantity, x.unit_price_krw, x.total_krw, x.paid_krw, max(0, x.total_krw-x.paid_krw), x.note])
         add_sheet("재고이동", ["처리일", "업체", "부품", "방향", "사유", "수량", "처리후 재고", "작업번호", "메모"],
             PartnerStockMovement.objects.filter(partner_id__in=partner_ids).select_related("partner", "part", "work_order").order_by("partner_id", "pk"),
-            lambda x: [x.created_at.strftime("%Y-%m-%d %H:%M"), x.partner.name, x.part.name, x.get_direction_display(), x.get_reason_display(), x.quantity, x.balance_after, x.work_order_id or "", x.note])
+            lambda x: [timezone.localtime(x.created_at).strftime("%Y-%m-%d %H:%M"), x.partner.name, x.part.name, x.get_direction_display(), x.get_reason_display(), x.quantity, x.balance_after, x.work_order_id or "", x.note])
         add_sheet("입금경비", ["업체", "처리일", "구분", "항목", "금액", "수단", "상대방", "작업번호", "메모"],
             PartnerFinancialEntry.objects.filter(partner_id__in=partner_ids).select_related("partner", "work_order").order_by("partner_id", "pk"),
             lambda x: [x.partner.name, x.occurred_at.isoformat(), x.get_kind_display(), x.category, x.amount_krw, x.get_payment_method_display() if x.payment_method else "", x.counterparty, x.work_order_id or "", x.note])
         add_sheet("POS결제", ["결제 ID", "업체 ID", "업체", "일시", "취소 일시", "취소 금액", "제공사", "작업 ID", "거래번호", "수단", "상태", "금액", "승인번호"],
             PartnerPayment.objects.filter(partner_id__in=partner_ids).select_related("partner").order_by("partner_id", "pk"),
-            lambda x: [x.pk, x.partner_id, x.partner.name, x.paid_at.strftime("%Y-%m-%d %H:%M"), x.cancelled_at.strftime("%Y-%m-%d %H:%M") if x.cancelled_at else "", x.cancelled_amount_krw, x.provider_name, x.work_order_id, x.provider_transaction_id, x.get_method_display(), x.get_status_display(), x.amount_krw, x.approval_code])
+            lambda x: [x.pk, x.partner_id, x.partner.name, timezone.localtime(x.paid_at).strftime("%Y-%m-%d %H:%M"), timezone.localtime(x.cancelled_at).strftime("%Y-%m-%d %H:%M") if x.cancelled_at else "", x.cancelled_amount_krw, x.provider_name, x.work_order_id, x.provider_transaction_id, x.get_method_display(), x.get_status_display(), x.amount_krw, x.approval_code])
         add_sheet("세금계산서", ["업체", "작성일", "상태", "유형", "목적", "공급자 사업자번호", "공급자", "공급받는자 사업자번호", "공급받는자", "공급가", "세액", "합계", "외부문서번호"],
             PartnerTaxInvoice.objects.filter(partner_id__in=partner_ids).select_related("partner").order_by("partner_id", "pk"),
             lambda x: [x.partner.name, x.write_date.isoformat(), x.get_status_display(), x.get_tax_type_display(), x.get_purpose_display(), x.seller_business_number, x.seller_name, x.buyer_business_number, x.buyer_name, x.supply_cost_krw, x.tax_krw, x.total_krw, x.provider_document_id])
