@@ -113,6 +113,9 @@ class DangerSymptomTests(TestCase):
             MINI_ASSISTANT_PILOT_IDS=str(self.user.pk),
             MINI_ASSISTANT_PUBLIC="0",
             MINI_ASSISTANT_KRW_PER_USD="1400",
+            OPENAI_MODEL="",
+            OPENAI_INPUT_USD_PER_MILLION="",
+            OPENAI_OUTPUT_USD_PER_MILLION="",
         )
         env.start()
         self.addCleanup(env.stop)

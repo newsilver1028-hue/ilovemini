@@ -10,7 +10,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from .ai_providers import Completion
-from .assistant_budget import reserve, settle, quota
+from .assistant_budget import quota, reservation, reserve, settle, token_cost
 from .models import (
     AssistantCall,
     AssistantMonth,
@@ -54,6 +54,9 @@ class AssistantTest(TestCase):
             MINI_ASSISTANT_PILOT_IDS=str(self.user.pk),
             MINI_ASSISTANT_PUBLIC="0",
             MINI_ASSISTANT_KRW_PER_USD="1400",
+            OPENAI_MODEL="",
+            OPENAI_INPUT_USD_PER_MILLION="",
+            OPENAI_OUTPUT_USD_PER_MILLION="",
         )
         env.start()
         self.addCleanup(env.stop)
@@ -192,7 +195,8 @@ class AssistantTest(TestCase):
         response = self.ask(request_id=rid).json()
         self.assertEqual((response["kind"], response["remaining_today"]), ("ai", 9))
         self.assertEqual(self.ask(request_id=rid).json()["kind"], "duplicate")
-        self.assertEqual(AssistantMonth.objects.get().micro_usd, 300)
+        self.assertEqual(token_cost({"input_tokens": 1500, "output_tokens": 300}), 405)
+        self.assertEqual(AssistantMonth.objects.get().micro_usd, 405)
         self.remote.assert_called_once()
 
     def test_safety(self):
@@ -203,13 +207,14 @@ class AssistantTest(TestCase):
     def test_timeout(self):
         self.remote.side_effect = TimeoutError()
         self.assertEqual(self.ask().json()["kind"], "unavailable")
-        self.assertEqual(AssistantMonth.objects.get().micro_usd, 550)
+        self.assertEqual(reservation(), 750)
+        self.assertEqual(AssistantMonth.objects.get().micro_usd, 750)
         self.assertEqual(AssistantCall.objects.get().status, "uncertain")
 
     def test_budget(self):
         month = AssistantMonth.objects.create(month=self.month, micro_usd=16_100_000)
         self.assertEqual(quota(self.user)["remaining_today"], 3)
-        month.micro_usd = 17_857_142 - 549
+        month.micro_usd = 17_857_142 - (reservation() - 1)
         month.save()
         self.assertEqual(self.ask().json()["kind"], "limit")
         self.remote.assert_not_called()

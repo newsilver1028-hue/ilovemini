@@ -137,6 +137,10 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+# Blank uses the known official rate for OPENAI_MODEL. A known model is never
+# billed below that rate. An unknown model is skipped unless both are set.
+OPENAI_INPUT_USD_PER_MILLION = os.getenv("OPENAI_INPUT_USD_PER_MILLION", "")
+OPENAI_OUTPUT_USD_PER_MILLION = os.getenv("OPENAI_OUTPUT_USD_PER_MILLION", "")
 CORS_ALLOWED_ORIGINS = [origin.strip().rstrip("/") for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",") if origin.strip()]
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 if not DEBUG:

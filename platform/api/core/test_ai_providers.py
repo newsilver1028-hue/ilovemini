@@ -19,6 +19,7 @@ from .ai_providers import (
     request_timeout,
 )
 from .assistant import UNAVAILABLE
+from .assistant_budget import reservation, reserve, settle, token_cost
 from .models import AssistantCall, AssistantMonth
 
 URL = "/api/v2/mini-assistant/turn/"
@@ -31,12 +32,15 @@ KEYS = {
     "MINI_ASSISTANT_OPENAI_KEY": "",
     "AI_PROVIDER_ORDER": "gemini,openrouter,groq,openai",
     "AI_PROVIDER_TIMEOUT_SECONDS": "10",
+    "OPENAI_MODEL": "",
+    "OPENAI_INPUT_USD_PER_MILLION": "",
+    "OPENAI_OUTPUT_USD_PER_MILLION": "",
 }
 PLAIN = "차량별로 달라요."
 FENCED = '```json\n{"answer": "차량별로 달라요."}\n```'
 
 
-def chat_body(text, prompt_tokens=1500, completion_tokens=300):
+def chat_body(text, prompt_tokens=1500, completion_tokens=300, finish_reason="stop"):
     return {
         "id": "cmpl",
         "object": "chat.completion",
@@ -46,7 +50,7 @@ def chat_body(text, prompt_tokens=1500, completion_tokens=300):
             {
                 "index": 0,
                 "message": {"role": "assistant", "content": text},
-                "finish_reason": "stop",
+                "finish_reason": finish_reason,
             }
         ],
         "usage": {
@@ -287,6 +291,94 @@ class RouterTests(SimpleTestCase):
         self.assertEqual(self.calls, ["groq"])
         self.assertEqual(self.timeouts[0], ("groq", 6))
 
+    def test_truncated_answer_is_rejected_for_the_next_provider(self):
+        def handler(request):
+            if "generativelanguage" in request.url.host:
+                return httpx.Response(
+                    200, json=chat_body("잘린 문장", finish_reason="length")
+                )
+            return httpx.Response(200, json=chat_body(PLAIN))
+
+        with self.assertLogs("core.ai_providers", level="INFO") as captured:
+            done = self.route(handler)
+        self.assertEqual(done.text, PLAIN)
+        self.assertEqual(done.provider, "openrouter")
+        self.assertEqual(self.calls, ["gemini", "openrouter"])
+        self.assertIn("reason=length", "\n".join(captured.output))
+        self.assertNotIn("잘린", "\n".join(captured.output))
+
+    def test_content_filter_finish_also_moves_on(self):
+        seen = []
+
+        def handler(request):
+            seen.append(request.url.host)
+            if len(seen) == 1:
+                return httpx.Response(
+                    200, json=chat_body("거절", finish_reason="content_filter")
+                )
+            return httpx.Response(200, json=chat_body(PLAIN))
+
+        done = self.route(handler)
+        self.assertEqual(done.text, PLAIN)
+        self.assertEqual(len(seen), 2)
+
+    def test_unknown_model_without_rates_is_not_billed_as_mini(self):
+        def handler(request):
+            self.assertNotEqual(request.url.host, "api.openai.com")
+            return httpx.Response(200, json=chat_body(PLAIN))
+
+        with self.assertLogs("core.ai_providers", level="ERROR") as captured:
+            done = self.route(
+                handler,
+                AI_PROVIDER_ORDER="openai,gemini",
+                OPENAI_MODEL="gpt-4.1",
+                OPENAI_INPUT_USD_PER_MILLION="",
+                OPENAI_OUTPUT_USD_PER_MILLION="",
+            )
+        self.assertEqual(done.provider, "gemini")
+        self.assertFalse(done.paid_attempted)
+        self.assertEqual(self.calls, ["gemini"])
+        self.assertIn("reason=no_price", "\n".join(captured.output))
+        with patch.dict(
+            "os.environ",
+            {
+                "OPENAI_MODEL": "gpt-4.1",
+                "OPENAI_INPUT_USD_PER_MILLION": "",
+                "OPENAI_OUTPUT_USD_PER_MILLION": "",
+            },
+        ):
+            self.assertIsNone(token_cost({"input_tokens": 3000, "output_tokens": 500}))
+
+    def test_env_rates_cannot_undercut_a_known_model(self):
+        with patch.dict(
+            "os.environ",
+            {
+                "OPENAI_MODEL": "gpt-4o-mini",
+                "OPENAI_INPUT_USD_PER_MILLION": "0.01",
+                "OPENAI_OUTPUT_USD_PER_MILLION": "0.01",
+            },
+        ):
+            self.assertEqual(token_cost({"input_tokens": 1500, "output_tokens": 300}), 405)
+            self.assertEqual(reservation(), 750)
+        with patch.dict(
+            "os.environ",
+            {
+                "OPENAI_MODEL": "gpt-4o-mini",
+                "OPENAI_INPUT_USD_PER_MILLION": "1",
+                "OPENAI_OUTPUT_USD_PER_MILLION": "2",
+            },
+        ):
+            self.assertEqual(token_cost({"input_tokens": 3000, "output_tokens": 500}), 4000)
+        with patch.dict(
+            "os.environ",
+            {
+                "OPENAI_MODEL": "gpt-4.1",
+                "OPENAI_INPUT_USD_PER_MILLION": "2.50",
+                "OPENAI_OUTPUT_USD_PER_MILLION": "10",
+            },
+        ):
+            self.assertEqual(token_cost({"input_tokens": 3000, "output_tokens": 500}), 12500)
+
 
 class AssistantFallbackTests(TestCase):
     def setUp(self):
@@ -364,8 +456,8 @@ class AssistantFallbackTests(TestCase):
         call = AssistantCall.objects.get()
         self.assertEqual(call.status, "uncertain")
         self.assertEqual(call.provider, "")
-        self.assertEqual(call.micro_usd, 550)
-        self.assertEqual(AssistantMonth.objects.get().micro_usd, 550)
+        self.assertEqual(call.micro_usd, 750)
+        self.assertEqual(AssistantMonth.objects.get().micro_usd, 750)
 
     def test_bad_request_does_not_spend_the_paid_hold(self):
         hosts = []
@@ -403,5 +495,61 @@ class AssistantFallbackTests(TestCase):
         self.assertEqual(data["answer"], PLAIN)
         call = AssistantCall.objects.get()
         self.assertEqual(call.provider, "openai")
-        self.assertEqual(call.micro_usd, 300)
-        self.assertEqual(AssistantMonth.objects.get().micro_usd, 300)
+        self.assertEqual(call.micro_usd, 405)
+        self.assertEqual(AssistantMonth.objects.get().micro_usd, 405)
+
+    def test_paid_attempt_is_charged_when_a_later_provider_answers(self):
+        def handler(request):
+            if request.url.host == "api.openai.com":
+                return httpx.Response(
+                    200,
+                    json=chat_body("잘림", prompt_tokens=100, completion_tokens=20, finish_reason="length"),
+                )
+            return httpx.Response(200, json=chat_body(PLAIN, prompt_tokens=10, completion_tokens=4))
+
+        with patch.dict("os.environ", {"AI_PROVIDER_ORDER": "openai,gemini"}), self.http(handler):
+            data = self.ask().json()
+        self.assertEqual(data["answer"], PLAIN)
+        self.assertNotIn("openai", data["answer"].lower())
+        call = AssistantCall.objects.get()
+        self.assertEqual(call.provider, "gemini")
+        self.assertEqual(call.status, "settled")
+        self.assertEqual(token_cost({"input_tokens": 100, "output_tokens": 20}), 27)
+        self.assertEqual(call.micro_usd, 27)
+        self.assertEqual(call.input_tokens, 100)
+        self.assertEqual(AssistantMonth.objects.get().micro_usd, 27)
+
+    def test_unknown_paid_usage_keeps_the_hold_after_a_later_answer(self):
+        def handler(request):
+            if request.url.host == "api.openai.com":
+                raise httpx.ReadTimeout("slow", request=request)
+            return httpx.Response(200, json=chat_body(PLAIN))
+
+        with patch.dict("os.environ", {"AI_PROVIDER_ORDER": "openai,gemini"}), self.http(handler):
+            data = self.ask().json()
+        self.assertEqual(data["kind"], "ai")
+        self.assertEqual(data["answer"], PLAIN)
+        call = AssistantCall.objects.get()
+        self.assertEqual(call.provider, "gemini")
+        self.assertEqual(call.status, "uncertain")
+        self.assertEqual(call.micro_usd, reservation())
+        self.assertEqual(AssistantMonth.objects.get().micro_usd, reservation())
+
+    def test_full_bound_call_cannot_cross_the_monthly_cap(self):
+        from django.utils import timezone
+
+        hold = reservation()
+        self.assertEqual(hold, 750)
+        self.assertEqual(token_cost({"input_tokens": 3000, "output_tokens": 500}), hold)
+        cap = 25000 * 10**6
+        room = cap // 1400
+        AssistantMonth.objects.create(
+            month=timezone.localdate().replace(day=1), micro_usd=room - hold
+        )
+        call, err = reserve(self.user, uuid4())
+        self.assertIsNone(err)
+        settle(call, {"input_tokens": 3000, "output_tokens": 500})
+        month = AssistantMonth.objects.get()
+        self.assertEqual(month.micro_usd, room)
+        self.assertLessEqual(month.micro_usd * 1400, cap)
+        self.assertEqual(reserve(self.user, uuid4())[1], "limit")
