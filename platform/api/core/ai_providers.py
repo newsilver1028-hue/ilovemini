@@ -39,12 +39,18 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 
 LOG = logging.getLogger(__name__)
 
-DEFAULT_ORDER = ("gemini", "openrouter", "groq", "openai")
+DEFAULT_ORDER = ("gemini", "exaone", "openrouter", "groq", "openai")
 SPECS = {
     "gemini": {
         "env": "GEMINI_API_KEY",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
         "model": "gemini-2.5-flash",
+        "paid": False,
+    },
+    "exaone": {
+        "env": "EXAONE_API_KEY",
+        "base_url": "https://api.exaone.ai/v1",
+        "model": "k-exaone",
         "paid": False,
     },
     "openrouter": {
@@ -198,7 +204,22 @@ def normalize_text(text):
     return value
 
 
+def _output_limit(provider, requested):
+    """K-EXAONE counts reasoning tokens inside max_tokens, so it needs more room."""
+    if provider.name != "exaone":
+        return requested
+    raw = _config("EXAONE_MAX_TOKENS", "4096")
+    try:
+        value = int(raw)
+    except ValueError:
+        return 4096
+    if value < 1 or value > 32768:
+        return 4096
+    return value
+
+
 def _message_text(message):
+    # Only the visible answer. reasoning_content is the model's scratchpad.
     content = getattr(message, "content", None)
     if isinstance(content, str):
         return content
@@ -208,6 +229,11 @@ def _message_text(message):
     for part in content:
         if isinstance(part, str):
             parts.append(part)
+            continue
+        if isinstance(part, dict) and part.get("type") in ("reasoning", "thinking"):
+            continue
+        kind = getattr(part, "type", None)
+        if kind in ("reasoning", "thinking"):
             continue
         text = part.get("text") if isinstance(part, dict) else getattr(part, "text", None)
         if isinstance(text, str):
@@ -241,10 +267,14 @@ def _call(provider, messages, max_tokens, timeout):
     kwargs = {
         "model": provider.model,
         "messages": messages,
-        "max_tokens": max_tokens,
+        "max_tokens": _output_limit(provider, max_tokens),
     }
     if provider.paid:
         kwargs["store"] = False
+    if provider.name == "exaone":
+        # Documented field. Low effort stays inside the per-provider timeout.
+        # Not sent to other providers: an unknown field there can 400 and stop the chain.
+        kwargs["extra_body"] = {"reasoning_effort": "low"}
     if provider.name == "openrouter":
         kwargs["extra_headers"] = {
             "HTTP-Referer": "https://ilovemini.co.kr",

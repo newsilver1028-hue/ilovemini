@@ -121,13 +121,19 @@ NAVER_API_HUB_CLIENT_ID = os.getenv("NAVER_API_HUB_CLIENT_ID", "")
 NAVER_API_HUB_CLIENT_SECRET = os.getenv("NAVER_API_HUB_CLIENT_SECRET", "")
 # Mini assistant providers. core.ai_providers reads the environment on each call
 # so a blank key is skipped. These snapshots match that module's defaults.
-AI_PROVIDER_ORDER = os.getenv("AI_PROVIDER_ORDER", "gemini,openrouter,groq,openai")
+AI_PROVIDER_ORDER = os.getenv(
+    "AI_PROVIDER_ORDER", "gemini,exaone,openrouter,groq,openai"
+)
 AI_PROVIDER_TIMEOUT_SECONDS = os.getenv("AI_PROVIDER_TIMEOUT_SECONDS", "10")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_BASE_URL = os.getenv(
     "GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/"
 )
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+EXAONE_API_KEY = os.getenv("EXAONE_API_KEY", "")
+EXAONE_BASE_URL = os.getenv("EXAONE_BASE_URL", "https://api.exaone.ai/v1")
+EXAONE_MODEL = os.getenv("EXAONE_MODEL", "k-exaone")
+EXAONE_MAX_TOKENS = os.getenv("EXAONE_MAX_TOKENS", "4096")
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openrouter/free")

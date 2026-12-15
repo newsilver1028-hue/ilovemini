@@ -35,12 +35,17 @@ KEYS = {
     "OPENAI_MODEL": "",
     "OPENAI_INPUT_USD_PER_MILLION": "",
     "OPENAI_OUTPUT_USD_PER_MILLION": "",
+    "EXAONE_API_KEY": "",
+    "EXAONE_MAX_TOKENS": "",
 }
 PLAIN = "차량별로 달라요."
 FENCED = '```json\n{"answer": "차량별로 달라요."}\n```'
 
 
-def chat_body(text, prompt_tokens=1500, completion_tokens=300, finish_reason="stop"):
+def chat_body(text, prompt_tokens=1500, completion_tokens=300, finish_reason="stop", reasoning=None):
+    message = {"role": "assistant", "content": text}
+    if reasoning is not None:
+        message["reasoning_content"] = reasoning
     return {
         "id": "cmpl",
         "object": "chat.completion",
@@ -49,7 +54,7 @@ def chat_body(text, prompt_tokens=1500, completion_tokens=300, finish_reason="st
         "choices": [
             {
                 "index": 0,
-                "message": {"role": "assistant", "content": text},
+                "message": message,
                 "finish_reason": finish_reason,
             }
         ],
@@ -290,6 +295,105 @@ class RouterTests(SimpleTestCase):
         self.assertEqual(done.provider, "groq")
         self.assertEqual(self.calls, ["groq"])
         self.assertEqual(self.timeouts[0], ("groq", 6))
+
+    def test_default_order_places_exaone_after_gemini(self):
+        from .ai_providers import iter_providers
+
+        with patch.dict("os.environ", {"AI_PROVIDER_ORDER": "", "EXAONE_API_KEY": "set"}):
+            self.assertEqual(
+                [p.name for p in iter_providers()],
+                ["gemini", "exaone", "openrouter", "groq", "openai"],
+            )
+
+    def test_empty_exaone_key_is_skipped(self):
+        def handler(request):
+            self.assertNotIn("exaone.ai", request.url.host)
+            if "generativelanguage" in request.url.host:
+                return httpx.Response(429, json={"error": {"message": "rate"}})
+            return httpx.Response(200, json=chat_body(PLAIN))
+
+        with self.assertLogs("core.ai_providers", level="INFO") as captured:
+            done = self.route(handler, AI_PROVIDER_ORDER="", EXAONE_API_KEY="")
+        self.assertEqual(done.provider, "openrouter")
+        self.assertEqual(self.calls, ["gemini", "openrouter"])
+        self.assertIn("exaone:no_key", "\n".join(captured.output))
+
+    def test_exaone_ignores_reasoning_and_uses_only_content(self):
+        reasoning = "THINK-TRACE-991"
+
+        def handler(request):
+            body = json.loads(request.content)
+            if "generativelanguage" in request.url.host:
+                return httpx.Response(429, json={"error": {"message": "rate"}})
+            if "exaone.ai" in request.url.host:
+                self.assertEqual(body["max_tokens"], 4096)
+                self.assertEqual(body["reasoning_effort"], "low")
+                self.assertEqual(body["model"], "k-exaone")
+                self.assertNotIn("store", body)
+                return httpx.Response(
+                    200, json=chat_body("\n\n" + PLAIN, reasoning=reasoning)
+                )
+            self.assertNotIn("reasoning_effort", body)
+            self.assertEqual(body["max_tokens"], 500)
+            return httpx.Response(500, json={"error": {"message": "unused"}})
+
+        with self.assertLogs("core.ai_providers", level="INFO") as captured:
+            done = self.route(
+                handler, AI_PROVIDER_ORDER="", EXAONE_API_KEY="exaone-secret-KEY-990"
+            )
+        self.assertEqual(done.text, PLAIN)
+        self.assertEqual(done.provider, "exaone")
+        self.assertNotIn(reasoning, done.text)
+        self.assertNotIn(reasoning, "\n".join(captured.output))
+        self.assertNotIn("exaone-secret-KEY-990", "\n".join(captured.output))
+
+    def test_exaone_empty_content_falls_through(self):
+        def handler(request):
+            if "exaone.ai" in request.url.host:
+                return httpx.Response(
+                    200, json=chat_body("", reasoning="THINK-TRACE-992")
+                )
+            return httpx.Response(200, json=chat_body(PLAIN))
+
+        with self.assertLogs("core.ai_providers", level="INFO") as captured:
+            done = self.route(
+                handler,
+                AI_PROVIDER_ORDER="exaone,openrouter",
+                EXAONE_API_KEY="exaone-secret-KEY-990",
+            )
+        self.assertEqual(done.text, PLAIN)
+        self.assertEqual(done.provider, "openrouter")
+        self.assertEqual(self.calls, ["exaone", "openrouter"])
+        self.assertNotIn("THINK-TRACE-992", "\n".join(captured.output))
+
+    def test_exaone_length_falls_through_and_max_tokens_is_overridable(self):
+        def handler(request):
+            body = json.loads(request.content)
+            if "exaone.ai" in request.url.host:
+                self.assertEqual(body["max_tokens"], 2048)
+                self.assertEqual(body["reasoning_effort"], "low")
+                return httpx.Response(
+                    200,
+                    json=chat_body(
+                        "잘린답", finish_reason="length", reasoning="THINK-TRACE-993"
+                    ),
+                )
+            self.assertNotIn("reasoning_effort", body)
+            return httpx.Response(200, json=chat_body(PLAIN))
+
+        with self.assertLogs("core.ai_providers", level="INFO") as captured:
+            done = self.route(
+                handler,
+                AI_PROVIDER_ORDER="exaone,groq",
+                EXAONE_API_KEY="exaone-secret-KEY-990",
+                EXAONE_MAX_TOKENS="2048",
+            )
+        self.assertEqual(done.text, PLAIN)
+        self.assertEqual(done.provider, "groq")
+        text = "\n".join(captured.output)
+        self.assertIn("reason=length", text)
+        self.assertNotIn("잘린답", text)
+        self.assertNotIn("THINK-TRACE-993", text)
 
     def test_truncated_answer_is_rejected_for_the_next_provider(self):
         def handler(request):
