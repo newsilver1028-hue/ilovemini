@@ -1042,9 +1042,14 @@ class PartnerBookingViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         memberships = PartnerStaff.objects.filter(user=self.request.user, is_active=True,
             can_manage_bookings=True, partner__is_active=True).values("partner_id")
-        return PartnerBooking.objects.select_related("partner", "vehicle", "customer", "prepaid_settlement").filter(
+        bookings = PartnerBooking.objects.select_related("partner", "vehicle", "customer", "prepaid_settlement").filter(
             Q(customer=self.request.user) | Q(partner_id__in=memberships)
         ).distinct()
+        # Only the app feed omits cancellations. Keep the history for the
+        # admin sites and the original status checks on detail actions.
+        if self.action == "list":
+            bookings = bookings.exclude(status=PartnerBooking.Status.CANCELLED)
+        return bookings
 
     def perform_create(self, serializer):
         booking = serializer.save(customer=self.request.user)

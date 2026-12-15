@@ -200,6 +200,30 @@ class ApiAccessTests(TestCase):
         cancelled_booking = booking.__class__.objects.get(pk=booking.pk)
         self.assertEqual(cancelled_booking.status, PartnerBooking.Status.CANCELLED)
         self.assertEqual(cancelled_booking.cancellation_reason, "일정이 변경되어 취소합니다.")
+        self.assertEqual(self.client.get("/api/bookings/").data, [])
+        self.assertEqual(shop_client.get("/api/bookings/").data, [])
+        self.assertEqual(self.client.post(f"/api/bookings/{booking.pk}/cancel/", {}).status_code, 409)
+        self.assertEqual(other_client.get(f"/api/bookings/{booking.pk}/").status_code, 404)
+
+    def test_app_omits_only_cancelled_bookings_and_admin_keeps_the_reason(self):
+        shop = Partner.objects.create(name="예약 목록 테스트", is_active=True)
+        rows = {
+            status: PartnerBooking.objects.create(
+                customer=self.member, partner=shop, vehicle=self.mine, service_type="타이어",
+                scheduled_at=timezone.now() + timedelta(days=day),
+                status=status, cancellation_reason="일정 변경" if status == PartnerBooking.Status.CANCELLED else "",
+            )
+            for day, status in enumerate(PartnerBooking.Status.values, start=1)
+        }
+        cancelled = rows.pop(PartnerBooking.Status.CANCELLED)
+        response = self.client.get("/api/bookings/")
+        self.assertEqual(response.status_code, 200)
+        self.assertCountEqual([item["id"] for item in response.data], [row.pk for row in rows.values()])
+
+        admin_user = User.objects.create_superuser(username="booking-audit", password=None)
+        self.client.force_login(admin_user)
+        detail = self.client.get(reverse("admin:core_partnerbooking_change", args=[cancelled.pk]))
+        self.assertContains(detail, "일정 변경")
 
     def test_legacy_booking_cancellation_without_reason_stays_compatible(self):
         partner = Partner.objects.create(name="취소 사유 업체", is_active=True)
