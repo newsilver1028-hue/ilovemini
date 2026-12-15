@@ -1324,6 +1324,9 @@ class AssistantCall(models.Model):
     status = models.CharField(max_length=16, default="reserved")
     input_tokens = models.PositiveIntegerField(default=0)
     output_tokens = models.PositiveIntegerField(default=0)
+    # Provider that produced a settled answer. Blank when the call did not succeed.
+    # Only "openai" is paid; every other name settles at zero.
+    provider = models.CharField(max_length=32, blank=True, default="")
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["member","request_id"], name="assistant_once")]

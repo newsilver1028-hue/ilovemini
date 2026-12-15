@@ -1,10 +1,8 @@
 """Mini Assistant v2. Only the authenticated path can reserve model spend."""
 
 import json
-import os
+import logging
 import re
-from urllib.request import Request, urlopen
-from http.client import HTTPException
 
 from django.core import signing
 from rest_framework import permissions, serializers
@@ -16,6 +14,7 @@ from .assistant_cafe import with_cafe
 from .assistant_guides import guide, roof_help, followup
 from .assistant_quotes import estimate, continue_quote
 from .assistant_safety import is_dangerous, safety_reply, shop_reply
+from .ai_providers import complete
 from .assistant_budget import enabled, quota, reserve, settle
 from .mini_doctor import PRIVATE
 from .doctor_notes import ticket, part_history
@@ -25,6 +24,13 @@ from .models import LedgerEntry, Vehicle
 class MemberLimit(UserRateThrottle):
     scope = "mini_member"
     rate = "20/min"
+
+
+LOG = logging.getLogger(__name__)
+UNAVAILABLE = (
+    "AI 응답을 확인하지 못했어요. 중복 과금을 막기 위해 자동 재시도하지 않았습니다. "
+    "무료 가이드는 계속 이용할 수 있어요."
+)
 
 
 class NetworkLimit(SimpleRateThrottle):
@@ -223,47 +229,45 @@ def prompt(q, history, car, quote=None):
         )
         if len((instructions + value).encode()) <= 2700:
             return {
-                "model": "gpt-6-luna",
-                "store": False,
-                "instructions": instructions,
-                "input": value,
-                "max_output_tokens": 500,
+                "messages": [
+                    {"role": "system", "content": instructions},
+                    {"role": "user", "content": value},
+                ],
+                "max_tokens": 500,
             }
     return None
 
 
+def _acceptable(text):
+    return bool(text) and not private(text) and len(text) <= 2200
+
+
 def generate(payload, call):
     usage = None
+    settle_provider = "openai"
+    release = False
+    reply = None
     try:
-        req = Request(
-            "https://api.openai.com/v1/responses",
-            data=json.dumps(payload).encode(),
-            headers={
-                "Authorization": "Bearer " + os.environ["MINI_ASSISTANT_OPENAI_KEY"],
-                "Content-Type": "application/json",
-            },
+        done = complete(
+            payload["messages"],
+            max_tokens=payload["max_tokens"],
+            accept=_acceptable,
         )
-        with urlopen(req, timeout=12) as r:
-            data = json.load(r)
-        usage = data.get("usage")
-        if data.get("status") == "completed":
-            text = " ".join(
-                part["text"]
-                for item in data["output"]
-                if item.get("type") == "message"
-                for part in item["content"]
-                if part.get("type") == "output_text"
-            ).strip()
-            if text and not private(text) and len(text) <= 2200:
-                return result("ai", text)
-    except (OSError, HTTPException, ValueError, KeyError, TypeError, AttributeError):
-        pass
+        if done.text:
+            usage = done.usage
+            settle_provider = done.provider
+            reply = result("ai", done.text)
+        elif done.paid_attempted:
+            usage = done.paid_usage
+            settle_provider = "openai"
+        else:
+            release = True
+            settle_provider = ""
+    except Exception as exc:
+        LOG.error("ai chat failed reason=%s", type(exc).__name__)
     finally:
-        settle(call, usage)
-    return result(
-        "unavailable",
-        "AI 응답을 확인하지 못했어요. 중복 과금을 막기 위해 자동 재시도하지 않았습니다. 무료 가이드는 계속 이용할 수 있어요.",
-    )
+        settle(call, usage, provider=settle_provider, release=release)
+    return reply or result("unavailable", UNAVAILABLE)
 
 
 class AssistantView(APIView):
@@ -335,7 +339,10 @@ class AssistantView(APIView):
             elif not d["consent"]:
                 reply = result(
                     "consent",
-                    "미니박사 AI 상담은 질문과 차종, 최근 대화 일부를 미국 OpenAI로 보냅니다. "
+                    "미니박사 AI 상담은 질문과 차종, 최근 대화 일부를 개인정보 처리방침에 적힌 "
+                    "AI 처리자(Google, OpenRouter와 그 상위 모델 제공자, Groq, OpenAI) 중 "
+                    "응답 가능한 곳에 보냅니다. 앞선 처리자가 답하지 못하면 같은 내용이 "
+                    "다음 처리자에게 전달될 수 있습니다. "
                     "개인정보 처리방침의 국외 이전에 동의한 뒤에 이용할 수 있어요. "
                     "동의하지 않아도 무료 가이드는 그대로 쓸 수 있습니다.",
                 )

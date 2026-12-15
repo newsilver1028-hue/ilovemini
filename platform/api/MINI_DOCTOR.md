@@ -40,7 +40,7 @@ UTF-8 JSONL 한 줄이 한 게시글과 현재 댓글 전체입니다. 카페 13
 
 제목·본문 단어 색인과 동의어로 후보를 찾고, 해결 확인 기록을 의견보다 우선합니다. 댓글은 해당 글의 답변 근거입니다. 원문 전체를 자동으로 해석하거나 사실을 검증하지 않습니다. 키워드가 겹치는 다른 사례가 나올 수 있습니다.
 
-기본은 근거를 인용하는 방식입니다. 서버에 MINI_DOCTOR_OPENAI_KEY와 MINI_DOCTOR_MODEL을 모두 지정하면 해결 확인 사례에 한해 질문·제목·근거 문장을 OpenAI Responses API로 보냅니다. 전송 범위 검토 후 활성화하세요. store=false를 사용하며 시간 초과 또는 인용 번호 불일치 시 원문 발췌로 복귀합니다. 인용 번호 검사는 내용의 정확성을 보장하지 않습니다. 공개 API이므로 유료 사용 전 별도 지출 한도와 요청 제한을 점검하세요.
+기본은 근거를 인용하는 방식입니다. 이 답변 경로는 모델을 호출하지 않으며 `MINI_DOCTOR_OPENAI_KEY`와 `MINI_DOCTOR_MODEL`은 사용하지 않습니다. 회원이 동의한 미니박사 AI 상담은 `core.ai_providers`가 Gemini, OpenRouter, Groq, OpenAI 순으로 채팅 완성을 시도합니다. 키가 없는 제공자는 건너뛰고, 비용은 OpenAI 응답에만 잡습니다.
 
 ```sh
 python manage.py test core.test_mini_doctor

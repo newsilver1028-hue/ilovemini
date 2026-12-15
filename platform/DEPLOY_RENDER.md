@@ -23,11 +23,21 @@
 | `MOBILE_AUTH_REDIRECT_URI` | `ilovemini://auth` |
 | `NAVER_API_HUB_CLIENT_ID` | 카페글 검색용 NAVER API HUB Client ID |
 | `NAVER_API_HUB_CLIENT_SECRET` | 카페글 검색용 NAVER API HUB Client Secret |
-| `OPENAI_API_KEY` | MINI 박사 Q&A의 질문별 웹 검색·AI 답변용 비밀키. Render 환경변수에만 저장하고 사이트/앱에는 넣지 않습니다. |
-| `OPENAI_SEARCH_MODEL` | Responses API 웹 검색 지원 모델. 기본값은 `gpt-5.5`입니다. |
+| `MINI_ASSISTANT_ENABLED` | 미니박사 AI 상담을 켜려면 `1`. 파일럿이 아니면 `MINI_ASSISTANT_PUBLIC=1`도 필요합니다. |
+| `MINI_ASSISTANT_KRW_PER_USD` | 월 한도 환산 환율. 기본값 `1400`. 1000 미만이면 AI 상담이 꺼집니다. |
+| `GEMINI_API_KEY` | Google Gemini. 비어 있으면 그 제공자는 건너뜁니다. |
+| `OPENROUTER_API_KEY` | OpenRouter. 비어 있으면 건너뜁니다. |
+| `GROQ_API_KEY` | Groq. 비어 있으면 건너뜁니다. |
+| `OPENAI_API_KEY` | 유료 OpenAI. 기본 순서에서는 앞의 제공자가 답하지 못할 때만 사용합니다. 비어 있으면 `MINI_ASSISTANT_OPENAI_KEY`를 봅니다. |
+| `AI_PROVIDER_ORDER` | 쉼표로 구분한 시도 순서. 기본값 `gemini,openrouter,groq,openai`. |
+| `AI_PROVIDER_TIMEOUT_SECONDS` | 제공자 하나당 제한 시간(초). 기본값 `10`. |
+| `GEMINI_MODEL` | 기본값 `gemini-2.5-flash`. `OPENROUTER_MODEL` `GROQ_MODEL` `OPENAI_MODEL`도 같은 방식이며 기본값은 `openrouter/free`, `llama-3.3-70b-versatile`, `gpt-4o-mini`입니다. |
+| `GEMINI_BASE_URL` | 기본값은 Gemini의 OpenAI 호환 주소입니다. `OPENROUTER_BASE_URL`, `GROQ_BASE_URL`, `OPENAI_BASE_URL`도 바꿀 수 있습니다. |
 | `FCM_ENABLED` | Firebase 푸시를 쓸 때 `1` |
 | `FCM_CREDENTIALS_JSON` | Firebase 서비스 계정 JSON 전체를 담는 Render 비밀 환경변수. 키 내용을 저장소나 앱에 넣지 않습니다. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | `FCM_CREDENTIALS_JSON` 대신 Secret File을 쓸 때의 파일 경로 |
+
+키는 Render 환경변수에만 두고 사이트와 앱에는 넣지 않습니다. 키가 없는 제공자는 조용히 건너뜁니다. `OPENAI_API_KEY`(또는 기존 `MINI_ASSISTANT_OPENAI_KEY`)만 있으면 이전처럼 OpenAI만 호출합니다. 비용 한도는 OpenAI 호출에만 반영되고, Gemini·OpenRouter·Groq 응답은 0원으로 정산됩니다.
 
 `DATABASE_URL`의 암호를 포함한 전체 주소를 Key와 Value 두 칸에 나누지 말고, Key=`DATABASE_URL`, Value=전체 URL 한 줄로 저장합니다. 저장 후 Deploy를 실행합니다. 컨테이너 시작 시 DB migration과 정적 파일 수집을 실행하고 Gunicorn으로 서버를 띄웁니다. Health Check Path는 `/api/health/`로 지정합니다.
 

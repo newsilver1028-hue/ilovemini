@@ -10,6 +10,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from .ai_providers import Completion
 from .models import AssistantMonth
 
 URL = "/api/v2/mini-assistant/turn/"
@@ -115,7 +116,15 @@ class DangerSymptomTests(TestCase):
         )
         env.start()
         self.addCleanup(env.stop)
-        endpoint = patch("core.assistant.urlopen")
+        endpoint = patch(
+            "core.assistant.complete",
+            return_value=Completion(
+                text="안내",
+                usage={"input_tokens": 1, "output_tokens": 1},
+                provider="openai",
+                paid_attempted=True,
+            ),
+        )
         self.remote = endpoint.start()
         self.addCleanup(endpoint.stop)
         throttle = patch(

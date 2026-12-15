@@ -5,6 +5,7 @@ import os
 from datetime import timedelta
 from django.db import transaction
 from django.utils import timezone
+from .ai_providers import any_configured
 from .models import AssistantMonth, AssistantCall
 
 RESERVE = 550  # ceil(3000 * .10 + 500 * .50) micro USD
@@ -23,7 +24,7 @@ def fx():
 def enabled(user):
     return bool(
         fx()
-        and os.getenv("MINI_ASSISTANT_OPENAI_KEY")
+        and any_configured()
         and os.getenv("MINI_ASSISTANT_ENABLED") == "1"
         and (
             user.is_staff
@@ -81,16 +82,50 @@ def reserve(user, request_id):
     return call, None
 
 
+def _valid_usage(usage):
+    return isinstance(usage, dict) and all(
+        type(usage.get(k)) is int and 0 <= usage[k] <= 10**6
+        for k in ("input_tokens", "output_tokens")
+    )
+
+
+def _refund(month, current):
+    month.micro_usd = max(0, month.micro_usd - current.micro_usd)
+    current.micro_usd = 0
+
+
 @transaction.atomic
-def settle(call, usage):
+def settle(call, usage, provider="openai", release=False):
+    """Settle one reservation.
+
+    OpenAI keeps the existing token price. Any other provider is unpaid: the
+    hold is returned and the row records who served the call at zero cost.
+    `release` is an unpaid total failure (OpenAI was not called), so the hold
+    is returned instead of staying uncertain. A failed OpenAI attempt still
+    keeps the hold, matching the previous single-provider accounting.
+    """
     month = AssistantMonth.objects.select_for_update().get(pk=call.day.replace(day=1))
     current = AssistantCall.objects.select_for_update().get(pk=call.pk)
     if current.status != "reserved":
         return
-    if not isinstance(usage, dict) or any(
-        type(usage.get(k)) is not int or not 0 <= usage[k] <= 10**6
-        for k in ("input_tokens", "output_tokens")
-    ):
+    if release:
+        _refund(month, current)
+        month.save()
+        current.provider = ""
+        current.status = "released"
+        current.save()
+        return
+    if provider != "openai":
+        _refund(month, current)
+        if _valid_usage(usage):
+            current.input_tokens = usage["input_tokens"]
+            current.output_tokens = usage["output_tokens"]
+        month.save()
+        current.provider = provider
+        current.status = "settled"
+        current.save()
+        return
+    if not _valid_usage(usage):
         current.status = "uncertain"
     else:
         current.input_tokens = usage["input_tokens"]
@@ -99,5 +134,6 @@ def settle(call, usage):
         month.micro_usd += actual - current.micro_usd
         month.save()
         current.micro_usd = actual
+        current.provider = "openai"
         current.status = "settled"
     current.save()
