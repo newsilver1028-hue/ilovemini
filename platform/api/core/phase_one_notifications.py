@@ -13,6 +13,8 @@ def notify_member(sender,instance,created,**kwargs):
     is_estimate=sender is ServiceEstimate
     if is_estimate and instance.status!='sent': return
     member=instance.booking.customer if is_estimate else instance.member
+    if member is None:
+        return
     kind='service_estimate' if is_estimate else 'maintenance_recommendation'
     title='정비 견적이 도착했습니다' if is_estimate else '다음 교체 안내가 도착했습니다'
     identifier=instance.pk

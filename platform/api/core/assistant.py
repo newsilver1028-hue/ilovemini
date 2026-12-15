@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 from .assistant_cafe import with_cafe
 from .assistant_guides import guide, roof_help, followup
 from .assistant_quotes import estimate, continue_quote
+from .assistant_safety import is_dangerous, safety_reply, shop_reply
 from .assistant_budget import enabled, quota, reserve, settle
 from .mini_doctor import PRIVATE
 from .doctor_notes import ticket, part_history
@@ -102,15 +103,13 @@ def guide_vehicle(car):
 
 
 def regular(q, car, merged=None):
+    # Safety wins over clarify prompts, quotes, guest copy, AI, and quotas.
+    if is_dangerous(q) or (merged and is_dangerous(merged)):
+        return safety_reply()
+    shop = shop_reply(q)
+    if shop:
+        return shop
     flat = re.sub(r"\s+", "", q.lower())
-    if re.search(
-        "브레이크가안|제동불|제동이안|화재|연기가|시동꺼|시동이꺼|오일압력|과열|빨간경고|주행해도|운전해도|핸들이안",
-        flat,
-    ):
-        return result(
-            "safety",
-            "채팅으로 주행 가능 여부를 판단할 수 없어요. 차량 경고 안내를 우선하고 안전한 곳에서 긴급출동이나 전문 점검을 요청해 주세요.",
-        )
     prompts = {
         "경고등": (
             "계기판에 표시된 색상과 문구를 그대로 적어 주세요. 차량 안내를 우선하고 주행 가능 여부는 전문 점검을 통해 확인하세요.",
@@ -169,13 +168,6 @@ def regular(q, car, merged=None):
             "guide",
             (safe_car(car) + " · " if car else "")
             + "앞유리 좌우와 뒷유리의 길이와 결합 방식이 다를 수 있어요. 연식과 차체 코드를 기준으로 설명서나 부품 판매처의 호환표에서 앞·뒤 규격을 각각 확인하세요.",
-        )
-    if re.search(
-        "터졌|찢어|부풀|공기압.*급격|바람이빠|펑크.*(비용|가격|얼마)", flat
-    ) and re.search("타이어|펑크|공기압", flat):
-        return result(
-            "safety",
-            "안전한 곳에 정차하고 긴급출동을 요청하세요. 손상되거나 공기가 빠진 타이어로 주행하지 마세요.",
         )
     roof = roof_help(merged or q, guide_vehicle(car))
     if roof:
@@ -342,7 +334,10 @@ class AssistantView(APIView):
                 )
             elif not d["consent"]:
                 reply = result(
-                    "consent", "일반 AI 상담을 이용하려면 외부 처리에 동의해 주세요."
+                    "consent",
+                    "미니박사 AI 상담은 질문과 차종, 최근 대화 일부를 미국 OpenAI로 보냅니다. "
+                    "개인정보 처리방침의 국외 이전에 동의한 뒤에 이용할 수 있어요. "
+                    "동의하지 않아도 무료 가이드는 그대로 쓸 수 있습니다.",
                 )
             else:
                 payload = prompt(q, history, car, quote)

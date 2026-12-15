@@ -8514,7 +8514,9 @@ class _LoginPageState extends State<LoginPage> {
                 child: Text(error!, style: const TextStyle(color: Colors.red))),
           const SizedBox(height: 16),
           Text(
-              '회원가입과 로그인을 진행하려면 이용약관과 개인정보 처리방침에 동의해 주세요. Apple 로그인은 이메일 비공개를 선택할 수 있습니다.',
+              '회원가입과 로그인을 진행하려면 이용약관과 개인정보 처리방침에 동의해 주세요. '
+              '처리방침에는 미니박사 질문을 미국 OpenAI로 보내는 일, 포트원 결제, 팝빌 세금계산서, Firebase 알림, 확인한 글을 네이버 카페에 대신 올리는 일이 적혀 있습니다. '
+              'Apple 로그인은 이메일 비공개를 선택할 수 있습니다.',
               style: TextStyle(
                   fontSize: 12,
                   color: Theme.of(context).colorScheme.onSurfaceVariant)),

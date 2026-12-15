@@ -18,7 +18,10 @@ def privacy_policy(request):
             "privacy_contact_phone": os.getenv(
                 "PRIVACY_CONTACT_PHONE", "0507-1416-5035"
             ),
-            "effective_date": os.getenv("PRIVACY_POLICY_EFFECTIVE_DATE", "2026년 10월 24일"),
+            "effective_date": os.getenv(
+                "PRIVACY_POLICY_EFFECTIVE_DATE",
+                "대표 확정 전 — 시행일을 PRIVACY_POLICY_EFFECTIVE_DATE에 넣어 주세요",
+            ),
         },
     )
 

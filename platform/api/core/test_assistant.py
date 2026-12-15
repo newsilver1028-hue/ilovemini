@@ -136,7 +136,8 @@ class AssistantTest(TestCase):
                 .post(url, {"question": "타이어 " + choice}, format="json")
                 .json()
             )
-            self.assertEqual(data["kind"], "guide")
+            # A flat tyre is a stop-driving case. The other tyre chips stay guides.
+            self.assertEqual(data["kind"], "safety" if choice == "펑크" else "guide", choice)
             self.assertFalse(data["charged"])
         self.remote.assert_not_called()
 
