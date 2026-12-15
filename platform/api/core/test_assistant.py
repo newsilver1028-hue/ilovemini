@@ -2,7 +2,6 @@ from datetime import date, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 import json
-import io
 
 from django.test import TestCase
 from django.contrib.auth import get_user_model
@@ -10,6 +9,7 @@ from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from .ai_providers import Completion
 from .assistant_budget import reserve, settle, quota
 from .models import (
     AssistantCall,
@@ -20,6 +20,22 @@ from .models import (
 )
 
 URL = "/api/v2/mini-assistant/turn/"
+NO_PROVIDER_KEYS = {
+    "MINI_ASSISTANT_OPENAI_KEY": "",
+    "OPENAI_API_KEY": "",
+    "GEMINI_API_KEY": "",
+    "OPENROUTER_API_KEY": "",
+    "GROQ_API_KEY": "",
+}
+
+
+def ai_result(text="차량별로 달라요.", usage=None):
+    return Completion(
+        text=text,
+        usage=usage or {"input_tokens": 1500, "output_tokens": 300},
+        provider="openai",
+        paid_attempted=True,
+    )
 
 
 class AssistantTest(TestCase):
@@ -41,25 +57,9 @@ class AssistantTest(TestCase):
         )
         env.start()
         self.addCleanup(env.stop)
-        endpoint = patch("core.assistant.urlopen")
+        endpoint = patch("core.assistant.complete", return_value=ai_result())
         self.remote = endpoint.start()
         self.addCleanup(endpoint.stop)
-        self.remote.return_value = io.BytesIO(
-            json.dumps(
-                {
-                    "status": "completed",
-                    "output": [
-                        {
-                            "type": "message",
-                            "content": [
-                                {"type": "output_text", "text": "차량별로 달라요."}
-                            ],
-                        }
-                    ],
-                    "usage": {"input_tokens": 1500, "output_tokens": 300},
-                }
-            ).encode()
-        )
 
     def ask(self, q="미니 루프랙을 선택하려면?", **extra):
         return self.api.post(
@@ -153,7 +153,7 @@ class AssistantTest(TestCase):
 
     def test_no_key_no_consent(self):
         self.assertEqual(self.ask(consent=False).json()["kind"], "consent")
-        with patch.dict("os.environ", MINI_ASSISTANT_OPENAI_KEY=""):
+        with patch.dict("os.environ", NO_PROVIDER_KEYS):
             self.assertEqual(self.ask().json()["kind"], "offline")
         self.api.force_authenticate(self.other)
         self.assertEqual(self.ask().json()["kind"], "offline")
@@ -181,10 +181,9 @@ class AssistantTest(TestCase):
             "10,000", self.ask("최근 정비", vehicle_id=car.id).json()["answer"]
         )
         self.ask(vehicle_id=car.id)
-        body = json.loads(self.remote.call_args.args[0].data)
-        self.assertIn("F56", body["input"])
-        self.assertNotIn("3456", body["input"])
-        self.assertFalse(body["store"])
+        body = json.dumps(self.remote.call_args.args[0], ensure_ascii=False)
+        self.assertIn("F56", body)
+        self.assertNotIn("3456", body)
         self.api.force_authenticate(self.other)
         self.assertEqual(self.ask(vehicle_id=car.id).status_code, 403)
 
@@ -233,7 +232,7 @@ class AssistantTest(TestCase):
 
     def test_roof_without_ai(self):
         q = "미니쿠퍼 컨버터블 열리다가 안열려"
-        with patch.dict("os.environ", MINI_ASSISTANT_OPENAI_KEY=""):
+        with patch.dict("os.environ", NO_PROVIDER_KEYS):
             r = self.ask(q).json()
             self.assertIn("운행하지", r["answer"])
             self.assertFalse(r["charged"])
@@ -259,7 +258,8 @@ class AssistantTest(TestCase):
         self.assertTrue(urls[-1].endswith("/menus/81"))
         self.assertNotIn("부모님", str(urls))
         self.assertNotIn("/articles/", str(urls))
-        self.assertNotIn("부모님", self.remote.call_args.args[0].full_url)
+        sent = json.dumps(self.remote.call_args.args[0], ensure_ascii=False)
+        self.assertNotIn("://", sent)
         self.remote.assert_called_once()
 
     def test_guest_cafe(self):
@@ -397,7 +397,10 @@ class AssistantTest(TestCase):
             first = turn(q, consent=True)
             self.assertTrue(first["charged"] and first["ai_used"])
             self.assertIn("로드스터", first["answer"])
-            self.assertNotIn("12가3456", self.remote.call_args.args[0].data.decode())
+            self.assertNotIn(
+                "12가3456",
+                json.dumps(self.remote.call_args.args[0], ensure_ascii=False),
+            )
             self.assertIn("17인치", first["choices"])
             size = turn("17인치", first["context"])
             self.assertIn("런플랫", size["choices"])
@@ -443,19 +446,8 @@ class AssistantTest(TestCase):
         self.remote.assert_not_called()
 
     def test_unverified_ai_price(self):
-        self.remote.return_value = io.BytesIO(
-            json.dumps(
-                {
-                    "status": "completed",
-                    "output": [
-                        {
-                            "type": "message",
-                            "content": [{"type": "output_text", "text": "123456원"}],
-                        }
-                    ],
-                    "usage": {"input_tokens": 100, "output_tokens": 20},
-                }
-            ).encode()
+        self.remote.return_value = ai_result(
+            "123456원", {"input_tokens": 100, "output_tokens": 20}
         )
         reply = self.ask("타이어 교체 비용").json()
         self.assertNotIn("123456", reply["answer"])
