@@ -33,8 +33,8 @@ from .models import (NaverOAuthAttempt, MemberConsent, NaverIdentity, AppleIdent
                      PushDevice, AttendanceCheckin, Reminder, PartnerBooking, PartnerReview,
                      MemberPreference, AppReviewAccount, PartnerStaff, Partner,
                      PartnerAccessRequest, ServiceEstimate, PartnerWorkOrder,
-                     PartnerCustomer, OilOrder, DoctorNote, DoctorReview,
-                     CafeQuestion, WebPushSubscription)
+                     PartnerCustomer, PartnerVehicle, PartnerQuoteShare, OilOrder,
+                     DoctorNote, DoctorReview, CafeQuestion, WebPushSubscription)
 
 from .naver_auth import digest, exchange_code, get_profile, jwt_pair, sync_identity, user_for_profile, NaverUnavailable
 from .apple_auth import (apple_revocation_configured, verify_apple_identity,
@@ -469,8 +469,24 @@ def _identity_needles(user):
     return needles
 
 
+def _extend_needles(needles, values):
+    seen = set(needles)
+    for raw in values:
+        text = (raw or "").strip()
+        if len(text) < 3 or text in seen:
+            continue
+        seen.add(text)
+        needles.append(text)
+        digits = re.sub(r"\D", "", text)
+        if len(digits) >= 8 and digits not in seen:
+            seen.add(digits)
+            needles.append(digits)
+    return needles
+
+
 def detach_partner_records(user, needles):
     """Keep shop books, drop the member link, and strip customer identifiers."""
+    needles = list(needles)
     booking_ids = list(
         PartnerBooking.objects.filter(customer=user).values_list("pk", flat=True)
     )
@@ -484,8 +500,50 @@ def detach_partner_records(user, needles):
             "customer", "contact_phone", "customer_note", "partner_note",
             "cancellation_reason", "updated_at",
         ])
-    orders = PartnerWorkOrder.objects.filter(booking_id__in=booking_ids)
-    customer_ids = list(orders.exclude(customer_id=None).values_list("customer_id", flat=True))
+    orders = list(
+        PartnerWorkOrder.objects.filter(booking_id__in=booking_ids).select_related(
+            "partner_vehicle", "customer",
+        )
+    )
+    _extend_needles(needles, [
+        value
+        for order in orders
+        for value in (
+            order.customer_name,
+            order.contact_phone,
+            order.plate_number,
+            order.partner_vehicle.plate_number if order.partner_vehicle_id else "",
+            order.partner_vehicle.vin if order.partner_vehicle_id else "",
+        )
+    ])
+    customer_ids = [order.customer_id for order in orders if order.customer_id]
+    anonymized_customers = []
+    for row in PartnerCustomer.objects.filter(pk__in=customer_ids):
+        linked = " ".join([row.name, row.phone, row.email, row.address, row.notes])
+        if not any(needle and needle in linked for needle in needles):
+            continue
+        anonymized_customers.append(row.pk)
+        row.name = "탈퇴한 회원"
+        row.phone = ""
+        row.email = ""
+        row.address = ""
+        row.notes = _scrub(row.notes, needles)
+        row.save(update_fields=["name", "phone", "email", "address", "notes", "updated_at"])
+    vehicle_ids = {order.partner_vehicle_id for order in orders if order.partner_vehicle_id}
+    vehicle_ids.update(
+        PartnerVehicle.objects.filter(customer_id__in=anonymized_customers).values_list("pk", flat=True)
+    )
+    for vehicle in PartnerVehicle.objects.filter(pk__in=vehicle_ids):
+        blob = " ".join([vehicle.plate_number, vehicle.vin, vehicle.notes])
+        if vehicle.customer_id not in anonymized_customers and not any(
+            needle and needle in blob for needle in needles
+        ):
+            continue
+        _extend_needles(needles, [vehicle.plate_number, vehicle.vin])
+        vehicle.plate_number = f"x{vehicle.pk}"[:16]
+        vehicle.vin = ""
+        vehicle.notes = ""
+        vehicle.save(update_fields=["plate_number", "vin", "notes"])
     for order in orders:
         order.customer_name = ""
         order.contact_phone = ""
@@ -500,16 +558,15 @@ def detach_partner_records(user, needles):
             "customer_message", "internal_note", "quote_decline_reason", "items",
             "updated_at",
         ])
-    for row in PartnerCustomer.objects.filter(pk__in=customer_ids):
-        linked = " ".join([row.name, row.phone, row.email, row.address, row.notes])
-        if not any(needle and needle in linked for needle in needles):
-            continue
-        row.name = "탈퇴한 회원"
-        row.phone = ""
-        row.email = ""
-        row.address = ""
-        row.notes = _scrub(row.notes, needles)
-        row.save(update_fields=["name", "phone", "email", "address", "notes", "updated_at"])
+    now = timezone.now()
+    shares = PartnerQuoteShare.objects.filter(
+        models.Q(work_order__booking_id__in=booking_ids) | models.Q(estimate__booking_id__in=booking_ids)
+    )
+    for share in shares:
+        share.snapshot = _scrub_json(share.snapshot or {}, needles)
+        if share.revoked_at is None:
+            share.revoked_at = now
+        share.save(update_fields=["snapshot", "revoked_at"])
     for estimate in ServiceEstimate.objects.filter(booking_id__in=booking_ids):
         estimate.note = _scrub(estimate.note, needles)
         estimate.items = _scrub_json(estimate.items, needles)

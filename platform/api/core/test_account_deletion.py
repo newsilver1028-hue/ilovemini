@@ -19,6 +19,9 @@ from .models import (
     NaverIdentity,
     Partner,
     PartnerBooking,
+    PartnerCustomer,
+    PartnerQuoteShare,
+    PartnerVehicle,
     PartnerWorkOrder,
     PointTransaction,
     ServiceEstimate,
@@ -204,12 +207,33 @@ class AccountDeletionTests(TestCase):
             note="홍길동님 010-5555-1212 로 연락",
             items=[{"name": "패드", "memo": "차량 12가3456 홍길동"}],
         )
-        PartnerWorkOrder.objects.create(
+        workshop_customer = PartnerCustomer.objects.create(
+            partner=partner, name="홍길동", phone="010-5555-1212",
+        )
+        workshop_vehicle = PartnerVehicle.objects.create(
+            partner=partner, customer=workshop_customer, plate_number="12가3456",
+            model_name="MINI Cooper", vin="WBA12345678901234", notes="홍길동 차",
+        )
+        order = PartnerWorkOrder.objects.create(
             partner=partner, booking=booking, vehicle=vehicle,
+            customer=workshop_customer, partner_vehicle=workshop_vehicle,
             customer_name="홍길동", contact_phone="010-5555-1212",
             plate_number="12가3456", vehicle_model="MINI Cooper",
             customer_concern="홍길동 차량 12가3456 브레이크",
             items=[{"title": "패드", "memo": "gildong@example.com"}],
+        )
+        share = PartnerQuoteShare.objects.create(
+            work_order=order,
+            snapshot={
+                "customer_name": "홍길동",
+                "contact_phone": "010-5555-1212",
+                "plate_number": "12가3456",
+                "customer_concern": "홍길동 브레이크",
+                "items": [{"memo": "gildong@example.com"}],
+                "partner_name": "장부 보존 업체",
+                "total_krw": 80000,
+            },
+            expires_at=timezone.now() + timedelta(days=2),
         )
         PointTransaction.objects.create(
             user=self.user, transaction_type=PointTransaction.Type.ATTENDANCE,
@@ -241,6 +265,15 @@ class AccountDeletionTests(TestCase):
         self.assertEqual(order.customer_name, "")
         self.assertEqual(order.contact_phone, "")
         self.assertEqual(order.plate_number, "")
+        workshop_vehicle.refresh_from_db()
+        self.assertNotEqual(workshop_vehicle.plate_number, "12가3456")
+        self.assertEqual(workshop_vehicle.vin, "")
+        self.assertEqual(workshop_vehicle.notes, "")
+        share.refresh_from_db()
+        self.assertIsNotNone(share.revoked_at)
+        self.assertNotIn("홍길동", str(share.snapshot))
+        self.assertNotIn("12가3456", str(share.snapshot))
+        self.assertEqual(self.client.get(f"/q/{share.token}/").status_code, 404)
         self.assertEqual(PointTransaction.objects.get(user=self.user).points_delta, 100)
         self.assertNotIn("홍길동", PointTransaction.objects.get(user=self.user).memo)
         self.assertFalse(DoctorNote.objects.filter(member=self.user).exists())
@@ -254,7 +287,7 @@ class AccountDeletionTests(TestCase):
         text = "\n".join(blob)
         for marker in (
             "홍길동", "010-5555-1212", "01055551212", "gildong@example.com",
-            "12가3456", "길동닉", "홍길동차",
+            "12가3456", "길동닉", "홍길동차", "WBA12345678901234",
         ):
             self.assertNotIn(marker, text, marker)
 
