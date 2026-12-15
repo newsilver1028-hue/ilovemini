@@ -4,17 +4,19 @@ import urllib.parse
 from datetime import timedelta
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from rest_framework.test import APIClient
 
 from .cafe_question import URL
 from .doctor_notes import ticket
-from .models import NaverIdentity
-from .naver_auth import open_grant, save_identity_grant
+from .models import CafeQuestion, NaverIdentity, NaverOAuthAttempt
+from .naver_auth import open_grant, save_identity_grant, seal_grant
 
 TOKEN_URL = "https://nid.naver.com/oauth2.0/token"
 SETTINGS = dict(
@@ -239,3 +241,69 @@ class NaverCafeTokenTests(TestCase):
         self.assertEqual(query["client_id"], ["cafe-client"])
         self.assertEqual(query["auth_type"], ["reprompt"])
         self.http.assert_not_called()
+
+    def test_expired_login_grant_is_cleared_and_deletion_removes_unlinked_attempts(self):
+        sealed = seal_grant({
+            "access_token": "abandoned-access-token",
+            "refresh_token": "abandoned-refresh-token",
+            "expires_in": 3600,
+        })
+        abandoned = NaverOAuthAttempt.objects.create(
+            state_digest="a" * 64, provider_subject=self.identity.subject, sealed_grant=sealed,
+            consumed_at=timezone.now() - timedelta(minutes=5), expires_at=timezone.now() - timedelta(minutes=1),
+        )
+        live = NaverOAuthAttempt.objects.create(
+            state_digest="b" * 64, provider_subject="other-subject", sealed_grant=sealed,
+            consumed_at=timezone.now(), expires_at=timezone.now() + timedelta(minutes=5),
+        )
+        started = APIClient().post("/api/auth/naver/start/")
+        self.assertEqual(started.status_code, 200)
+        abandoned.refresh_from_db()
+        live.refresh_from_db()
+        self.assertEqual(abandoned.sealed_grant, "")
+        self.assertEqual(live.sealed_grant, sealed)
+        self.assertNotIn("abandoned-access-token", live.sealed_grant)
+        pending = NaverOAuthAttempt.objects.create(
+            state_digest="c" * 64, provider_subject=self.identity.subject, sealed_grant=sealed,
+            consumed_at=timezone.now(), expires_at=timezone.now() + timedelta(minutes=5),
+        )
+        deleted = self.api.delete("/api/me/account/")
+        self.assertEqual(deleted.status_code, 204, getattr(deleted, "data", deleted.content))
+        self.assertFalse(NaverOAuthAttempt.objects.filter(pk=pending.pk).exists())
+        self.assertTrue(NaverOAuthAttempt.objects.filter(pk=live.pk).exists())
+
+    def test_refresh_does_not_post_when_another_request_reserved_the_same_text(self):
+        self.store("expired-access-token", "refresh-token-value", expired=True)
+        fp = salted_hmac(
+            "doctor.post", f"{self.user.pk}|와이퍼 질문|소음 확인 부탁드립니다.", algorithm="sha256",
+        ).hexdigest()
+
+        def refresh_after_peer(_identity):
+            CafeQuestion.objects.create(
+                key=uuid4(), member=self.user, status="sending", fingerprint=fp, article="77",
+                expires=timezone.now() + timedelta(hours=1),
+            )
+            return "refreshed-access-token"
+
+        with patch("core.cafe_question.refresh_identity", side_effect=refresh_after_peer):
+            result = self.publish()
+        self.assertEqual(result.json()["status"], "sending")
+        self.assertEqual(result.json()["article"], "77")
+        self.http.assert_not_called()
+
+    def test_fresh_login_grant_retries_a_cached_authentication_failure(self):
+        self.store("expired-access-token", "refresh-token-value", expired=True)
+        with patch("core.naver_auth.urllib.request.urlopen", side_effect=self.fake_token({"error": "invalid_grant"})):
+            failed = self.publish()
+        self.assertIn("(401/024)", failed.json()["detail"])
+        cached = self.publish()
+        self.assertEqual(cached.json()["status"], "failed")
+        self.assertIn("다시 연결", cached.json()["detail"])
+        self.http.assert_not_called()
+        self.store("fresh-access-token", "fresh-refresh-token")
+        self.http.side_effect = None
+        self.http.return_value = posted(48)
+        result = self.publish()
+        self.assertEqual(result.json()["article"], "48", result.json())
+        self.assert_bearer(self.http.call_args, "fresh-access-token")
+        self.http.assert_called_once()

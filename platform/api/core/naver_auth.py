@@ -13,7 +13,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from rest_framework_simplejwt.tokens import RefreshToken
-from .models import NaverIdentity
+from .models import NaverIdentity, NaverOAuthAttempt
 from .member_display import sync_profile_email
 
 TOKEN_URL = "https://nid.naver.com/oauth2.0/token"
@@ -183,6 +183,11 @@ def select_access(grant, sealed=""):
     if (grant or {}).get("refresh_token"):
         return "refresh", None
     return "none", None
+
+
+def clear_expired_oauth_grants():
+    """Drop provider tokens left on login attempts that can no longer be redeemed."""
+    NaverOAuthAttempt.objects.filter(expires_at__lte=timezone.now()).exclude(sealed_grant="").update(sealed_grant="")
 
 
 def refresh_identity(identity):

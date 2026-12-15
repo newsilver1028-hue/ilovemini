@@ -23,7 +23,7 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from .models import CafeQuestion, NaverIdentity, Vehicle
 from .naver_auth import (issue_grant, get_profile, digest, open_grant, save_identity_grant,
-                         select_access, refresh_identity, NaverRejected, NaverUnavailable)
+                         select_access, refresh_identity, grant_expired, NaverRejected, NaverUnavailable)
 from .assistant import private
 
 URL = 'https://openapi.naver.com/v1/cafe/13071593/menu/81/articles'
@@ -250,7 +250,9 @@ class CafeQuestionView(APIView):
             if action!='publish':
                 return Response({'status':'failed','detail':EXPIRED})
             if row and row.status=='failed' and row.error_code and not linked:
-                return Response({'status':'failed','detail':failure(row.error_code)})
+                grant=open_grant(identity.oauth_grant)
+                if not (auth_rejected(row.error_code) and grant and not grant_expired(grant)):
+                    return Response({'status':'failed','detail':failure(row.error_code)})
             fp=salted_hmac('doctor.post',str(user.pk)+'|'+title+'|'+body,algorithm='sha256').hexdigest()
             previous=rows.filter(fingerprint=fp,status__in=['posted','sending','unknown'],expires__gte=now).first()
             if previous:
@@ -284,6 +286,9 @@ class CafeQuestionView(APIView):
                 row=CafeQuestion.objects.select_for_update().filter(pk=key,member=user).first()
                 if row and row.status in ('posted','sending','unknown'):
                     return Response({'status':row.status,'article':row.article})
+                previous=rows.filter(fingerprint=fp,status__in=['posted','sending','unknown'],expires__gte=now).exclude(pk=key).first()
+                if previous:
+                    return Response({'status':previous.status,'article':previous.article})
                 reserve_send(row,key,user,fp,now)
         status,article,code,detail=finish_post(identity,token,refreshed,title,body,photo)
         CafeQuestion.objects.filter(pk=key).update(status=status,article=article,error_code=code)

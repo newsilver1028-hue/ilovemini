@@ -36,7 +36,8 @@ from .models import (NaverOAuthAttempt, MemberConsent, NaverIdentity, AppleIdent
                      DoctorNote, DoctorReview, CafeQuestion, WebPushSubscription)
 
 from .naver_auth import (digest, exchange_code, issue_grant, get_profile, jwt_pair, sync_identity,
-                         user_for_profile, seal_grant, open_grant, save_identity_grant, NaverUnavailable)
+                         user_for_profile, seal_grant, open_grant, save_identity_grant,
+                         clear_expired_oauth_grants, NaverUnavailable)
 from .apple_auth import (apple_revocation_configured, verify_apple_identity,
                          revoke_apple_authorization, AppleAuthorizationUnavailable)
 from .integrity import ledger_record_hash
@@ -207,6 +208,7 @@ class NaverStartView(APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
     def post(self, request):
+        clear_expired_oauth_grants()
         if not settings.NAVER_CLIENT_ID or not settings.NAVER_CLIENT_SECRET or not settings.NAVER_REDIRECT_URI:
             return Response({"detail": "네이버 로그인 설정이 아직 완료되지 않았습니다."}, status=503)
         state = secrets.token_urlsafe(32)
@@ -219,6 +221,7 @@ class NaverCallbackView(APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
     def get(self, request):
+        clear_expired_oauth_grants()
         state = request.query_params.get("state", "")
         code = request.query_params.get("code", "")
         if state.startswith("mdc_"):
@@ -273,6 +276,7 @@ class NaverCompleteView(APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
     def post(self, request):
+        clear_expired_oauth_grants()
         ticket = request.data.get("ticket", "")
         if request.data.get("terms_accepted") is not True or request.data.get("privacy_accepted") is not True:
             return Response({"detail": "이용약관과 개인정보 처리 안내에 동의해야 가입할 수 있습니다."}, status=400)
@@ -730,7 +734,11 @@ class AccountDeletionView(APIView):
             PartnerReview.objects.filter(user=user).delete()
             PartnerStaff.objects.filter(user=user).delete()
             MemberPreference.objects.filter(user=user).delete()
+            naver_subject = NaverIdentity.objects.filter(user=user).values_list("subject", flat=True).first() or ""
             NaverOAuthAttempt.objects.filter(user=user).delete()
+            if naver_subject:
+                NaverOAuthAttempt.objects.filter(provider_subject=naver_subject).delete()
+            clear_expired_oauth_grants()
             MemberConsent.objects.filter(user=user).delete()
             NaverIdentity.objects.filter(user=user).delete()
             AppleIdentity.objects.filter(user=user).delete()
