@@ -31,6 +31,7 @@ class PrivacyPolicyPageTests(SimpleTestCase):
         self.assertContains(response, "국외 이전")
         self.assertContains(response, "store=false")
         self.assertNotContains(response, "gemini-2.5-flash")
+        self.assertNotContains(response, "gemini-3.1-flash-lite")
         self.assertNotContains(response, "gpt-4o-mini")
         self.assertNotContains(response, "llama-3.3-70b-versatile")
         self.assertNotContains(response, "openrouter/free")

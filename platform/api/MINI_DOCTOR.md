@@ -40,7 +40,9 @@ UTF-8 JSONL 한 줄이 한 게시글과 현재 댓글 전체입니다. 카페 13
 
 제목·본문 단어 색인과 동의어로 후보를 찾고, 해결 확인 기록을 의견보다 우선합니다. 댓글은 해당 글의 답변 근거입니다. 원문 전체를 자동으로 해석하거나 사실을 검증하지 않습니다. 키워드가 겹치는 다른 사례가 나올 수 있습니다.
 
-기본은 근거를 인용하는 방식입니다. 이 답변 경로는 모델을 호출하지 않으며 `MINI_DOCTOR_OPENAI_KEY`와 `MINI_DOCTOR_MODEL`은 사용하지 않습니다. 회원이 동의한 미니박사 AI 상담은 `core.ai_providers`가 Gemini, OpenRouter, Groq, OpenAI 순으로 채팅 완성을 시도합니다. 키가 없는 제공자는 건너뛰고, 비용은 OpenAI 응답에만 잡습니다.
+기본은 근거를 인용하는 방식입니다. 이 답변 경로는 모델을 호출하지 않으며 `MINI_DOCTOR_OPENAI_KEY`와 `MINI_DOCTOR_MODEL`은 사용하지 않습니다. 회원이 동의한 AI 상담은 `AI_PROVIDER_ORDER`에 지정한 순서대로 처리합니다. 기본 순서는 Gemini, OpenRouter, Groq, OpenAI이며 키가 없는 제공자는 건너뜁니다. 앱의 비용 예산에는 OpenAI 사용량만 반영합니다.
+
+Gemini 기본 모델은 `gemini-3.1-flash-lite`입니다. 새 프로젝트에서는 모델 목록에 표시돼도 생성 요청이 거절될 수 있으니 `GEMINI_MODEL`을 바꿀 때는 개인정보 없는 예시로 답변 생성까지 확인합니다. OpenAI 공식 주소는 `/v1/responses` 쓰기 권한을 사용하고 `store=false`로 요청합니다. 별도 호환 게이트웨이와 다른 제공자에는 Chat Completions를 사용합니다. 동일한 OpenAI 요청을 다른 경로로 재시도하지 않습니다.
 
 ```sh
 python manage.py test core.test_mini_doctor

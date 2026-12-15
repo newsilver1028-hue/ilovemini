@@ -1,9 +1,8 @@
-"""Chat-completion fallback for the mini assistant.
+"""Non-streaming provider fallback for the mini assistant.
 
-The assistant sends one non-streaming chat: system instructions plus the user
-JSON. It does not use the Responses API, tools, vision, streaming, or JSON
-mode, so every configured provider can receive the same portable payload.
-`store=false` is added only on the paid OpenAI call.
+All providers receive the same system instructions and user JSON. The official
+OpenAI endpoint uses Responses with storage off. Other providers and custom
+OpenAI-compatible gateways use Chat Completions.
 
 Order, models, base URLs, and the per-provider timeout come from the
 environment (mirrored onto Django settings at process start). A blank API key
@@ -44,7 +43,7 @@ SPECS = {
     "gemini": {
         "env": "GEMINI_API_KEY",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
-        "model": "gemini-2.5-flash",
+        "model": "gemini-3.1-flash-lite",
         "paid": False,
     },
     "openrouter": {
@@ -238,6 +237,12 @@ def _format(skipped):
 
 def _call(provider, messages, max_tokens, timeout):
     client = client_for(provider, timeout)
+    # The production key permits Responses only. Select the API before sending
+    # so even ambiguous errors cannot cause a second paid request.
+    use_responses = (
+        provider.name == "openai"
+        and provider.base_url.rstrip("/") == SPECS["openai"]["base_url"]
+    )
     kwargs = {
         "model": provider.model,
         "messages": messages,
@@ -252,7 +257,13 @@ def _call(provider, messages, max_tokens, timeout):
         }
     try:
         try:
-            response = client.chat.completions.create(**kwargs)
+            if use_responses:
+                response = client.responses.create(
+                    model=provider.model, input=messages,
+                    max_output_tokens=max_tokens, store=False,
+                )
+            else:
+                response = client.chat.completions.create(**kwargs)
         except APITimeoutError:
             raise _Skip("timeout")
         except APIConnectionError:
@@ -271,8 +282,14 @@ def _call(provider, messages, max_tokens, timeout):
             raise _Skip("network")
     finally:
         client.close()
-    choice = response.choices[0] if response.choices else None
     usage = _usage(response)
+    if use_responses:
+        if response.status != "completed" or response.error:
+            details = response.incomplete_details
+            reason = getattr(details, "reason", None)
+            return "", usage, "length" if reason == "max_output_tokens" else "incomplete"
+        return response.output_text, usage, "stop"
+    choice = response.choices[0] if response.choices else None
     if choice is None or choice.message is None:
         return "", usage, ""
     # Only a finished answer is usable. "length" and other non-stop reasons

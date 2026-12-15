@@ -32,6 +32,9 @@ KEYS = {
     "MINI_ASSISTANT_OPENAI_KEY": "",
     "AI_PROVIDER_ORDER": "gemini,openrouter,groq,openai",
     "AI_PROVIDER_TIMEOUT_SECONDS": "10",
+    "GEMINI_MODEL": "",
+    "GEMINI_BASE_URL": "",
+    "OPENAI_BASE_URL": "",
     "OPENAI_MODEL": "",
     "OPENAI_INPUT_USD_PER_MILLION": "",
     "OPENAI_OUTPUT_USD_PER_MILLION": "",
@@ -57,6 +60,36 @@ def chat_body(text, prompt_tokens=1500, completion_tokens=300, finish_reason="st
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "total_tokens": prompt_tokens + completion_tokens,
+        },
+    }
+
+
+def responses_body(text, input_tokens=1500, output_tokens=300, status="completed"):
+    return {
+        "id": "resp_test",
+        "object": "response",
+        "created_at": 1,
+        "model": "gpt-4o-mini",
+        "status": status,
+        "error": None,
+        "incomplete_details": (
+            {"reason": "max_output_tokens"} if status == "incomplete" else None
+        ),
+        "output": [
+            {
+                "type": "message",
+                "id": "msg_test",
+                "role": "assistant",
+                "status": status,
+                "content": [{"type": "output_text", "annotations": [], "text": text}],
+            }
+        ],
+        "usage": {
+            "input_tokens": input_tokens,
+            "input_tokens_details": {"cached_tokens": 0},
+            "output_tokens": output_tokens,
+            "output_tokens_details": {"reasoning_tokens": 0},
+            "total_tokens": input_tokens + output_tokens,
         },
     }
 
@@ -240,12 +273,17 @@ class RouterTests(SimpleTestCase):
     def test_openai_only_matches_single_provider_and_sets_store_false(self):
         def handler(request):
             self.assertEqual(request.url.host, "api.openai.com")
+            self.assertEqual(request.url.path, "/v1/responses")
             self.assertNotIn(QUESTION, str(request.url))
             body = json.loads(request.content)
             self.assertEqual(body["model"], "gpt-4o-mini")
+            self.assertEqual(body["input"], messages())
+            self.assertEqual(body["max_output_tokens"], 500)
+            self.assertNotIn("messages", body)
+            self.assertNotIn("max_tokens", body)
             self.assertIs(body["store"], False)
             self.assertNotIn(KEYS["OPENAI_API_KEY"], str(request.url))
-            return httpx.Response(200, json=chat_body(PLAIN))
+            return httpx.Response(200, json=responses_body(PLAIN))
 
         done = self.route(
             handler,
@@ -256,12 +294,34 @@ class RouterTests(SimpleTestCase):
             MINI_ASSISTANT_OPENAI_KEY="",
         )
         self.assertEqual(done.provider, "openai")
+        self.assertEqual(done.text, PLAIN)
+        self.assertEqual(done.usage, {"input_tokens": 1500, "output_tokens": 300})
+        self.assertEqual(self.calls, ["openai"])
+
+    def test_custom_openai_base_keeps_chat_completions(self):
+        def handler(request):
+            self.assertEqual(
+                str(request.url), "https://compat.example.test/v1/chat/completions"
+            )
+            body = json.loads(request.content)
+            self.assertEqual(body["messages"], messages())
+            self.assertEqual(body["max_tokens"], 500)
+            self.assertIs(body["store"], False)
+            return httpx.Response(200, json=chat_body(PLAIN))
+
+        done = self.route(
+            handler,
+            AI_PROVIDER_ORDER="openai",
+            OPENAI_BASE_URL="https://compat.example.test/v1/",
+        )
+        self.assertEqual(done.text, PLAIN)
+        self.assertEqual(done.paid_usage, {"input_tokens": 1500, "output_tokens": 300})
         self.assertEqual(self.calls, ["openai"])
 
     def test_legacy_openai_key_still_selects_openai(self):
         def handler(request):
             self.assertEqual(request.url.host, "api.openai.com")
-            return httpx.Response(200, json=chat_body(PLAIN))
+            return httpx.Response(200, json=responses_body(PLAIN))
 
         done = self.route(
             handler,
@@ -400,10 +460,14 @@ class AssistantFallbackTests(TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def ask(self):
+    def ask(self, request_id=None):
         return self.api.post(
             URL,
-            {"request_id": str(uuid4()), "question": "미니 루프랙을 선택하려면?", "consent": True},
+            {
+                "request_id": str(request_id or uuid4()),
+                "question": "미니 루프랙을 선택하려면?",
+                "consent": True,
+            },
             format="json",
         )
 
@@ -444,11 +508,17 @@ class AssistantFallbackTests(TestCase):
         self.assertEqual(AssistantMonth.objects.get().micro_usd, 0)
 
     def test_all_fail_keeps_the_existing_error_and_openai_hold(self):
+        paid_paths = []
+
         def handler(request):
+            if request.url.host == "api.openai.com":
+                paid_paths.append(request.url.path)
+                return httpx.Response(502, json={"error": {"message": "bad gateway"}})
             return httpx.Response(503, json={"error": {"message": "down"}})
 
         with self.http(handler):
             data = self.ask().json()
+        self.assertEqual(paid_paths, ["/v1/responses"])
         self.assertEqual(data["kind"], "unavailable")
         self.assertEqual(data["answer"], UNAVAILABLE)
         self.assertNotIn("provider", data)
@@ -479,7 +549,7 @@ class AssistantFallbackTests(TestCase):
     def test_openai_only_still_bills_tokens(self):
         def handler(request):
             self.assertEqual(request.url.host, "api.openai.com")
-            return httpx.Response(200, json=chat_body(PLAIN))
+            return httpx.Response(200, json=responses_body(PLAIN))
 
         with patch.dict(
             "os.environ",
@@ -498,12 +568,60 @@ class AssistantFallbackTests(TestCase):
         self.assertEqual(call.micro_usd, 405)
         self.assertEqual(AssistantMonth.objects.get().micro_usd, 405)
 
+    def test_gemini_404_falls_back_to_one_openai_call_even_on_resubmission(self):
+        requests = []
+
+        def handler(request):
+            requests.append((str(request.url), json.loads(request.content)["model"]))
+            if request.url.host == "generativelanguage.googleapis.com":
+                return httpx.Response(404, json={"error": {"message": "model not found"}})
+            return httpx.Response(200, json=responses_body(PLAIN))
+
+        request_id = uuid4()
+        with patch.dict("os.environ", {"AI_PROVIDER_ORDER": "gemini,openai"}), self.http(handler):
+            data = self.ask(request_id).json()
+            duplicate = self.ask(request_id).json()
+        self.assertEqual(data["kind"], "ai")
+        self.assertEqual(data["answer"], PLAIN)
+        self.assertEqual(duplicate["kind"], "duplicate")
+        self.assertFalse(duplicate["charged"])
+        self.assertEqual(
+            requests,
+            [
+                (
+                    "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+                    "gemini-3.1-flash-lite",
+                ),
+                ("https://api.openai.com/v1/responses", "gpt-4o-mini"),
+            ],
+        )
+        call = AssistantCall.objects.get()
+        self.assertEqual(call.provider, "openai")
+        self.assertEqual(call.status, "settled")
+        self.assertEqual((call.input_tokens, call.output_tokens), (1500, 300))
+        self.assertEqual(AssistantMonth.objects.get().micro_usd, 405)
+
+    def test_incomplete_openai_output_is_billed_once_and_never_shown(self):
+        paths = []
+
+        def handler(request):
+            paths.append(request.url.path)
+            return httpx.Response(200, json=responses_body("잘림", 100, 20, "incomplete"))
+
+        with patch.dict("os.environ", {"AI_PROVIDER_ORDER": "openai"}), self.http(handler):
+            data = self.ask().json()
+        self.assertEqual(paths, ["/v1/responses"])
+        self.assertEqual(data["kind"], "unavailable")
+        self.assertEqual(data["answer"], UNAVAILABLE)
+        self.assertEqual(AssistantCall.objects.get().micro_usd, 27)
+        self.assertEqual(AssistantMonth.objects.get().micro_usd, 27)
+
     def test_paid_attempt_is_charged_when_a_later_provider_answers(self):
         def handler(request):
             if request.url.host == "api.openai.com":
                 return httpx.Response(
                     200,
-                    json=chat_body("잘림", prompt_tokens=100, completion_tokens=20, finish_reason="length"),
+                    json=responses_body("잘림", 100, 20, "incomplete"),
                 )
             return httpx.Response(200, json=chat_body(PLAIN, prompt_tokens=10, completion_tokens=4))
 
@@ -553,3 +671,6 @@ class AssistantFallbackTests(TestCase):
         self.assertEqual(month.micro_usd, room)
         self.assertLessEqual(month.micro_usd * 1400, cap)
         self.assertEqual(reserve(self.user, uuid4())[1], "limit")
+        with patch("core.ai_providers.client_for") as client:
+            self.assertEqual(self.ask().json()["kind"], "limit")
+            client.assert_not_called()
