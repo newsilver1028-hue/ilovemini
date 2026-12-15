@@ -22,7 +22,7 @@ def privacy_policy(request):
             "privacy_contact_email": privacy_contact_email(),
             "effective_date": os.getenv(
                 "PRIVACY_POLICY_EFFECTIVE_DATE",
-                "대표 확정 전 — 시행일을 PRIVACY_POLICY_EFFECTIVE_DATE에 넣어 주세요",
+                "2026년 12월 15일",
             ),
         },
     )
