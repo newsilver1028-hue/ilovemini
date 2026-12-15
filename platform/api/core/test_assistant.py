@@ -318,7 +318,9 @@ class AssistantTest(TestCase):
         self.assertEqual(quota(self.user)["remaining_today"], 3)
         month.micro_usd = 17_857_142 - (reservation() - 1)
         month.save()
-        self.assertEqual(self.ask().json()["kind"], "limit")
+        response = self.ask().json()
+        self.assertEqual(response["kind"], "limit")
+        self.assertNotIn("내일", response["answer"])
         self.remote.assert_not_called()
 
     def test_daily_and_inflight(self):
@@ -329,6 +331,10 @@ class AssistantTest(TestCase):
                 self.assertEqual(reserve(self.user, uuid4())[1], "busy")
             settle(call, {"input_tokens": 1, "output_tokens": 1})
             settle(call, {"input_tokens": 100, "output_tokens": 100})
+        response = self.ask().json()
+        self.assertEqual(response["kind"], "limit")
+        self.assertEqual(response["answer"], "오늘의 AI 정밀 상담이 모두 완료되었습니다.\n내일 다시 상담을 시작하실 수 있습니다.\n\n기본 차량 관리에 관한 사항은 아이러브미니 카페의 미니박사에서 언제든 문의하실 수 있습니다.")
+        self.remote.assert_not_called()
         self.assertEqual(AssistantMonth.objects.get().micro_usd, 10)
         self.assertEqual(reserve(self.user, uuid4())[1], "limit")
         with patch(
