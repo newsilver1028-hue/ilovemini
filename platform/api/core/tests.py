@@ -763,7 +763,7 @@ class NaverLoginTests(TestCase):
         self.assertEqual(start.status_code, 200)
         auth_url = urlparse(start.data["authorization_url"])
         state = parse_qs(auth_url.query)["state"][0]
-        with patch("core.auth_views.exchange_code", return_value="provider-token"), patch(
+        with patch("core.auth_views.issue_grant", return_value={"access_token": "provider-token", "refresh_token": "provider-refresh", "expires_in": 3600}), patch(
             "core.auth_views.get_profile", return_value={"id": "naver-subject-1", "nickname": "미니오너"}
         ):
             callback = self.client.get("/api/auth/naver/callback/", {"state": state, "code": "oauth-code"})

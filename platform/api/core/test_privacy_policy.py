@@ -40,6 +40,8 @@ class PrivacyPolicyPageTests(SimpleTestCase):
         self.assertContains(response, "팝빌")
         self.assertContains(response, "Firebase")
         self.assertContains(response, "카페에 등록하기")
+        self.assertContains(response, "갱신 토큰")
+        self.assertContains(response, "암호화해 저장")
         self.assertContains(response, "네이버 비밀번호")
         self.assertContains(response, "2026년 12월 15일")
         self.assertContains(response, "5년간 보관")
