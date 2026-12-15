@@ -1,0 +1,24 @@
+{% extends "admin/change_list.html" %}
+{% load static partner_format %}
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'core/partner_admin.css' %}?v=20261216-desk">
+{% endblock %}
+{% block search %}
+  {% url 'partner_admin:core_partnerworkorder_changelist' as orders_url %}
+  <nav class="desk-tabs" aria-label="작업지시 빠른 조회">
+    <a href="{{ orders_url }}">전체 작업</a>
+    <a href="{{ orders_url }}?flow=active"{% if request.GET.flow == 'active' %} aria-current="page"{% endif %}>진행 중</a>
+    <a href="{{ orders_url }}?status__exact=waiting_approval">승인 대기</a>
+    <a href="{{ orders_url }}?status__exact=waiting_parts">부품 대기</a>
+    <a href="{{ orders_url }}?status__exact=ready">출고 대기</a>
+    <a href="{{ orders_url }}?flow=due"{% if request.GET.flow == 'due' %} aria-current="page"{% endif %}>미수</a>
+    <a href="{{ orders_url }}?flow=excess"{% if request.GET.flow == 'excess' %} aria-current="page"{% endif %}>선수·초과 수납</a>
+  </nav>
+  {{ block.super }}
+  <div class="desk-balance">
+    <strong>{{ flow_label|default:"조회 결과" }} {{ cl.result_count|comma }}건</strong>
+    <span>미수 {{ due_count }}건 · {{ receivable|comma }}원</span>
+    <span>선수·초과 {{ excess_count }}건 · {{ excess|comma }}원</span>
+  </div>
+{% endblock %}

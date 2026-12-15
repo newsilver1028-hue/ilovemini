@@ -1,8 +1,14 @@
+import re
+
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import F, Q, Value
+from django.db.models.functions import Replace
+from django.http import Http404
+from django.shortcuts import get_object_or_404
+from .workshop_views import WorkflowFilter, payment_summary
 from django.urls import reverse
 from django.utils.html import format_html, format_html_join
 from django.utils import timezone
@@ -93,6 +99,13 @@ class PartnerWorkOrderForm(forms.ModelForm):
             self.add_error("assigned_resource", "담당 정비사·작업대가 협력업체와 일치하지 않습니다.")
         if customer and partner_vehicle and customer.pk != partner_vehicle.customer_id:
             self.add_error("partner_vehicle", "차량 대장의 고객을 확인해 주세요.")
+        if self.request and not self.instance.pk and "from_booking" in self.request.GET:
+            if not booking or str(booking.pk) != self.request.GET["from_booking"]:
+                self.add_error("booking", "예약 목록에서 선택한 예약과 일치하지 않습니다.")
+            elif not PartnerBooking.objects.select_for_update().filter(
+                pk=booking.pk, partner=partner, status=PartnerBooking.Status.CONFIRMED,
+            ).exists() or PartnerWorkOrder.objects.filter(booking=booking).exists():
+                self.add_error("booking", "예약 상태가 변경되었거나 이미 접수된 예약입니다. 예약 목록을 다시 확인해 주세요.")
         if data.get("paid_amount_krw", 0) > data.get("final_total_krw", 0):
             self.add_error("paid_amount_krw", "수납 금액이 최종 정비 금액보다 클 수 없습니다.")
         if data.get("status") == PartnerWorkOrder.Status.COMPLETED and data.get("final_total_krw", 0) < 0:
@@ -103,13 +116,16 @@ class PartnerWorkOrderForm(forms.ModelForm):
 class PartnerWorkOrderAdmin(admin.ModelAdmin):
     form = PartnerWorkOrderForm
     change_form_template = "admin/core/partnerworkorder/change_form.html"
+    change_list_template = "admin/core/partnerworkorder/change_list.html"
     list_display = (
-        "order_number", "created_at", "customer_name", "vehicle_summary",
-        "contact_phone", "status", "quoted_total_krw", "paid_amount_krw", "quote_print_link",
+        "order_number", "vehicle_summary", "contact_summary", "work_summary",
+        "amount_summary", "payment_summary_label", "quote_print_link",
     )
-    list_filter = ("status", "created_at")
-    search_fields = ("customer_name", "contact_phone", "plate_number", "vehicle_model", "customer_concern")
-    list_select_related = ("partner", "booking", "created_by")
+    list_filter = (WorkflowFilter, "status", "created_at")
+    search_fields = ("customer_name", "contact_phone", "plate_number", "vehicle_model",
+                     "customer_concern", "technician_name", "assigned_resource__name")
+    search_help_text = "차량번호, 고객명, 연락처, 정비사, 작업대 또는 작업 번호로 검색"
+    list_select_related = ("partner", "booking", "created_by", "assigned_resource")
     ordering = ("-created_at", "-pk")
     actions = None
     fieldsets = (
@@ -128,7 +144,92 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
 
     @admin.display(description="작업 번호", ordering="pk")
     def order_number(self, obj):
-        return f"WO-{obj.created_at:%y%m%d}-{obj.pk:05d}"
+        created = timezone.localtime(obj.created_at)
+        return format_html('WO-{}-{}<small>{}</small>', created.strftime("%y%m%d"),
+                           f"{obj.pk:05d}", created.strftime("%Y-%m-%d %H:%M"))
+
+    @admin.display(description="고객 · 연락처", ordering="customer_name")
+    def contact_summary(self, obj):
+        return format_html('{}<small>{}</small>', obj.customer_name or "—", obj.contact_phone or "—")
+
+    @admin.display(description="상태 · 담당", ordering="status")
+    def work_summary(self, obj):
+        resource = obj.assigned_resource
+        name = resource.name if resource and resource.partner_id == obj.partner_id else ""
+        staff = " · ".join(dict.fromkeys(filter(None, (obj.technician_name, name))))
+        return format_html('{}<small>{}</small>', obj.get_status_display(), staff or "미배정")
+
+    @admin.display(description="최종 · 견적", ordering="final_total_krw")
+    def amount_summary(self, obj):
+        return format_html('{}원<small>견적 {}원</small>', f"{obj.final_total_krw:,}", f"{obj.quoted_total_krw:,}")
+
+    @admin.display(description="잔액 · 수납", ordering=F("final_total_krw") - F("paid_amount_krw"))
+    def payment_summary_label(self, obj):
+        amount = obj.final_total_krw - obj.paid_amount_krw
+        if obj.status == PartnerWorkOrder.Status.CANCELLED:
+            label = "취소"
+        elif amount > 0:
+            label = f"미수 {amount:,}원"
+        elif amount < 0:
+            label = f"선수·초과 {-amount:,}원"
+        else:
+            label = "수납 완료" if obj.paid_amount_krw else "—"
+        return format_html('<span class="{}">{}</span><small>수납 {}원</small>',
+                           "balance-alert" if amount and obj.status != "cancelled" else "",
+                           label, f"{obj.paid_amount_krw:,}")
+
+    def get_search_results(self, request, queryset, search_term):
+        term = search_term.strip()
+        match = re.fullmatch(r"WO-(?:([0-9]{6})-)?([0-9]{1,18})", term, re.I)
+        if match:
+            rows = queryset.filter(pk=int(match[2]))
+            if match[1]:
+                from datetime import datetime
+                try:
+                    date = datetime.strptime("20" + match[1], "%Y%m%d").date()
+                except ValueError:
+                    return queryset.none(), False
+                rows = rows.filter(created_at__date=date)
+            return rows, False
+        results, duplicates = super().get_search_results(request, queryset, search_term)
+        if re.fullmatch(r"[0-9 -]{4,24}", term):
+            number = term.replace("-", "").replace(" ", "")
+            if len(number) >= 4:
+                phone = Replace(Replace("contact_phone", Value("-"), Value("")), Value(" "), Value(""))
+                results = queryset.alias(_phone=phone).filter(_phone__contains=number) | results
+        return results, duplicates
+
+    def changelist_view(self, request, extra_context=None):
+        response = super().changelist_view(request, extra_context)
+        context = getattr(response, "context_data", None)
+        if context and "cl" in context:
+            context.update(payment_summary(context["cl"].queryset))
+            context["flow_label"] = {"active": "진행 중 작업", "due": "미수 작업",
+                                     "excess": "선수·초과 수납"}.get(request.GET.get("flow"))
+        return response
+
+    def get_changeform_initial_data(self, request):
+        data = super().get_changeform_initial_data(request)
+        raw = data.pop("from_booking", None)
+        if raw is None:
+            return data
+        if not re.fullmatch(r"[0-9]{1,18}", raw):
+            raise Http404
+        booking = get_object_or_404(
+            PartnerBooking.objects.select_related("vehicle", "assigned_resource"),
+            pk=int(raw), partner_id__in=staff_partners(request, booking=True),
+            status=PartnerBooking.Status.CONFIRMED, work_order__isnull=True,
+        )
+        request.intake_partner_id = booking.partner_id
+        data = dict(partner=booking.partner_id, booking=booking.pk,
+                    contact_phone=booking.contact_phone,
+                    customer_concern="\n".join(filter(None, (booking.service_type, booking.customer_note))))
+        if booking.vehicle:
+            data.update(plate_number=booking.vehicle.plate_number, vehicle_model=booking.vehicle.model_name,
+                        odometer_km=booking.vehicle.current_odometer_km)
+        if booking.assigned_resource and booking.assigned_resource.is_active:
+            data["assigned_resource"] = booking.assigned_resource_id
+        return data
 
     @admin.display(description="견적서")
     def quote_print_link(self, obj):
@@ -137,7 +238,7 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
 
     @admin.display(description="차량")
     def vehicle_summary(self, obj):
-        return " · ".join(value for value in (obj.plate_number, obj.vehicle_model) if value) or "차량 미입력"
+        return format_html('{}<small>{}</small>', obj.plate_number or "미등록", obj.vehicle_model or "—")
 
     @admin.display(description="최근 작업 (같은 업체 차량)")
     def vehicle_service_history(self, obj):
@@ -180,7 +281,7 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).filter(
             partner_id__in=staff_partners(request, booking=True)
-        ).select_related("partner", "booking", "created_by")
+        ).select_related("partner", "booking", "created_by", "assigned_resource")
 
     def get_form(self, request, obj=None, **kwargs):
         base = super().get_form(request, obj, **kwargs)
@@ -415,6 +516,8 @@ class PartnerWorkOrderLineForm(forms.ModelForm):
             if request.method == "POST":
                 selected = request.POST.get("partner")
                 partner_id = next((pk for pk in allowed if str(pk) == selected), None)
+            elif getattr(request, "intake_partner_id", None):
+                partner_id = request.intake_partner_id
             else:
                 choices = list(allowed[:2])
                 if len(choices) == 1:
@@ -422,6 +525,13 @@ class PartnerWorkOrderLineForm(forms.ModelForm):
         self.partner_id = partner_id
         self.fields["part"].queryset = PartnerPart.objects.filter(partner_id=partner_id, is_active=True) if partner_id else PartnerPart.objects.none()
         self.fields["preset"].queryset = PartnerServicePreset.objects.filter(partner_id=partner_id, is_active=True) if partner_id else PartnerServicePreset.objects.none()
+        if not self.instance.pk:
+            # Blank new cells request defaults. A submitted 1 or 0 is an
+            # explicit quantity or price, including a no-charge replacement.
+            for name, placeholder in (("quantity", "기본 수량 또는 1"), ("unit_price_krw", "기본 단가 또는 0")):
+                self.fields[name].initial = None
+                self.fields[name].required = False
+                self.fields[name].widget.attrs["placeholder"] = placeholder
         if self.is_bound:
             raw_preset = self.data.get(self.add_prefix("preset"))
             try:
@@ -447,10 +557,7 @@ class PartnerWorkOrderLineForm(forms.ModelForm):
             self.add_error("preset", "다른 업체의 정비 항목은 선택할 수 없습니다.")
         elif preset:
             data["kind"] = preset.kind
-            data["description"] = preset.name
-            data["quantity"] = preset.default_quantity
-            data["unit"] = preset.unit
-            data["unit_price_krw"] = preset.default_price_krw
+            data["unit"] = data.get("unit") or preset.unit
             if preset.part_id:
                 if preset.part.partner_id != int(partner_id):
                     self.add_error("preset", "연결 재고 부품의 업체가 일치하지 않습니다.")
@@ -462,6 +569,10 @@ class PartnerWorkOrderLineForm(forms.ModelForm):
             self.add_error("part", "다른 업체의 재고 부품은 선택할 수 없습니다.")
         if data.get("kind") == PartnerWorkOrderLine.Kind.PART and not part:
             self.add_error("part", "재고 자동 차감을 위해 등록된 부품을 선택해 주세요.")
+        if "quantity" in data and data["quantity"] is None:
+            data["quantity"] = self.fields["quantity"].to_python("1")
+        if "unit_price_krw" in data and data["unit_price_krw"] is None:
+            data["unit_price_krw"] = part.sale_price_krw if part else 0
         quantity = data.get("quantity")
         if data.get("kind") == PartnerWorkOrderLine.Kind.PART and quantity is not None and quantity != quantity.to_integral_value():
             self.add_error("quantity", "재고 부품 수량은 정수로 입력해 주세요.")
@@ -469,8 +580,6 @@ class PartnerWorkOrderLineForm(forms.ModelForm):
             data["description"] = part.name
         if part and not data.get("unit"):
             data["unit"] = part.unit
-        if part and not data.get("unit_price_krw"):
-            data["unit_price_krw"] = part.sale_price_krw
         if part and data.get("kind") != PartnerWorkOrderLine.Kind.PART:
             data["kind"] = PartnerWorkOrderLine.Kind.PART
         quantity = data.get("quantity")

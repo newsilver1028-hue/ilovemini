@@ -1,7 +1,7 @@
 {% extends "admin/base_site.html" %}
 {% load static partner_format %}
 
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/partner_admin.css' %}?v=20261027-no-arrows">{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/partner_admin.css' %}?v=20261216-desk">{% endblock %}
 
 {% block content %}
 <main class="workshop-dashboard" aria-labelledby="report-title">
@@ -24,7 +24,9 @@
     <article class="workshop-metric"><span>장부 순현금</span><strong>{{ net_cash|comma }}원</strong><small>장부 입금 − 장부 경비</small></article>
     <article class="workshop-metric"><span>POS 승인 결제</span><strong>{{ pos_income|comma }}원</strong><small>{{ pos_payment_count }}건 · POS 웹훅 수신분만 별도 합산</small></article>
     <article class="workshop-metric workshop-metric--attention"><span>POS 환불</span><strong>{{ pos_refunds|comma }}원</strong><small>환불 처리일 기준 · POS 웹훅 수신분</small></article>
-    <article class="workshop-metric workshop-metric--attention"><span>작업 미수 잔액</span><strong>{{ receivable|comma }}원</strong><small>조회 월 접수 작업의 정비 합계 − 수납액</small></article>
+    {% url 'partner_admin:core_partnerworkorder_changelist' as work_url %}
+    <a href="{{ work_url }}?flow=due&amp;created_at__year={{ report_month|date:'Y' }}&amp;created_at__month={{ report_month|date:'n' }}" class="workshop-metric workshop-metric--attention"><span>작업 미수 잔액</span><strong>{{ receivable|comma }}원</strong><small>조회 월 접수 {{ due_count }}건 · 미수 내역 보기</small></a>
+    <a href="{{ work_url }}?flow=excess&amp;created_at__year={{ report_month|date:'Y' }}&amp;created_at__month={{ report_month|date:'n' }}" class="workshop-metric"><span>선수·초과 수납</span><strong>{{ excess|comma }}원</strong><small>최종 금액보다 많이 수납한 {{ excess_count }}건</small></a>
     <article class="workshop-metric"><span>현재 재고 평가액</span><strong>{{ stock_value|comma }}원</strong><small>현재고 × 등록 매입 단가</small></article>
     <article class="workshop-metric"><span>완료 작업</span><strong>{{ completed_orders }}</strong><small>조회 월 접수 기준</small></article>
     <article class="workshop-metric"><span>진행 작업</span><strong>{{ open_orders }}</strong><small>완료·취소 제외</small></article>

@@ -360,6 +360,8 @@ class PartnerStockMovementForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if "reason" not in self.fields:  # Existing movements are read-only.
+            return
         # Purchases and completed repairs already create stock movements. Prevent
         # manual entries for these reasons to avoid double-counting inventory.
         automatic_reasons = {

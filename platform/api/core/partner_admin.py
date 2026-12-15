@@ -42,6 +42,7 @@ from .models import (
     PartnerTaxInvoice,
     PartnerWorkOrderLine,
 )
+from .workshop_views import ACTIVE_WORK, VisitFilter, payment_summary, today_visits
 from .member_display import member_nickname
 from .quote_sharing import create_quote_share, estimate_quote_context, work_order_quote_context
 
@@ -216,15 +217,6 @@ class PartnerAdminSite(AdminSite):
             ).values("partner_id")
         ).count()
         today = timezone.localdate()
-        active_statuses = [
-            PartnerWorkOrder.Status.RECEIVED,
-            PartnerWorkOrder.Status.INSPECTING,
-            PartnerWorkOrder.Status.QUOTE,
-            PartnerWorkOrder.Status.WAITING_APPROVAL,
-            PartnerWorkOrder.Status.WAITING_PARTS,
-            PartnerWorkOrder.Status.IN_PROGRESS,
-            PartnerWorkOrder.Status.READY,
-        ]
         from .models import PartnerPackageSettlement
         from .operations_metrics import valid_entries
         upcoming = valid_entries(PartnerPackageSettlement.objects.filter(partner_id__in=partner_ids,state="open"))
@@ -233,10 +225,11 @@ class PartnerAdminSite(AdminSite):
             "prepaid_expected": upcoming.aggregate(amount=Sum("labor")+Sum("filters"))["amount"] or 0,
             "can_manage_work": can_manage_work,
             "can_verify_records": can_verify_records,
-            "today_bookings": bookings.filter(scheduled_at__date=today).count(),
+            "today_bookings": today_visits(bookings, today).count(),
+            **payment_summary(orders),
             "booking_requests": bookings.filter(status=PartnerBooking.Status.REQUESTED).count(),
             "partners_without_weekly_hours": partners_without_weekly_hours,
-            "active_orders": orders.filter(status__in=active_statuses).count(),
+            "active_orders": orders.filter(status__in=ACTIVE_WORK).count(),
             "awaiting_approval": orders.filter(status=PartnerWorkOrder.Status.WAITING_APPROVAL).count(),
             "low_stock_parts": PartnerPart.objects.filter(partner_id__in=partner_ids, is_active=True, stock_quantity__lte=F("reorder_level")).count(),
             "month_income": PartnerFinancialEntry.objects.filter(partner_id__in=partner_ids, kind=PartnerFinancialEntry.Kind.INCOME, occurred_at__year=today.year, occurred_at__month=today.month).aggregate(total=Sum("amount_krw"))["total"] or 0,
@@ -369,7 +362,6 @@ class PartnerAdminSite(AdminSite):
             partner_id__in=partner_ids, created_at__year=report_month.year,
             created_at__month=report_month.month,
         ).exclude(status=PartnerWorkOrder.Status.CANCELLED)
-        receivable = work_orders.aggregate(total=Sum(F("final_total_krw") - F("paid_amount_krw")))["total"] or 0
         parts = PartnerPart.objects.filter(partner_id__in=partner_ids, is_active=True)
         stock_value = parts.aggregate(total=Sum(F("stock_quantity") * F("purchase_price_krw")))["total"] or 0
         context = self.each_context(request)
@@ -382,7 +374,7 @@ class PartnerAdminSite(AdminSite):
             "pos_income": pos_income,
             "pos_refunds": pos_refunds,
             "pos_payment_count": pos_payments.count(),
-            "receivable": receivable,
+            **payment_summary(work_orders),
             "stock_value": stock_value,
             "completed_orders": work_orders.filter(status=PartnerWorkOrder.Status.COMPLETED).count(),
             "open_orders": work_orders.exclude(status__in=[PartnerWorkOrder.Status.COMPLETED, PartnerWorkOrder.Status.CANCELLED]).count(),
@@ -768,8 +760,8 @@ class PartnerBookingAdmin(admin.ModelAdmin):
     form = PartnerBookingAdminForm
     change_list_template = "admin/core/partnerbooking/change_list.html"
     change_form_template = "admin/core/partnerbooking/change_form.html"
-    list_display = ("booking_time", "vehicle_plate", "contact_phone_display", "vehicle_model", "service_label", "duration_label", "schedule_conflict_label", "status_label")
-    list_filter = (PartnerBookingStatusFilter, BookingAttentionFilter)
+    list_display = ("booking_time", "vehicle_plate", "contact_phone_display", "vehicle_model", "service_label", "duration_label", "schedule_conflict_label", "status_label", "work_link")
+    list_filter = (PartnerBookingStatusFilter, VisitFilter, BookingAttentionFilter)
     search_fields = ("vehicle__model_name", "vehicle__plate_number", "contact_phone", "service_type")
     list_select_related = ("vehicle", "partner")
     date_hierarchy = None
@@ -847,6 +839,17 @@ class PartnerBookingAdmin(admin.ModelAdmin):
     def status_label(self, obj):
         return obj.get_status_display()
 
+    @admin.display(description="작업지시")
+    def work_link(self, obj):
+        existing = getattr(obj, "work_order", None)
+        if existing and existing.partner_id == obj.partner_id:
+            link = reverse("partner_admin:core_partnerworkorder_change", args=[existing.pk])
+            return format_html('<a href="{}">작업 보기</a>', link)
+        if obj.status == PartnerBooking.Status.CONFIRMED:
+            link = reverse("partner_admin:core_partnerworkorder_add")
+            return format_html('<a href="{}?from_booking={}">정비 접수</a>', link, obj.pk)
+        return "—"
+
     @admin.display(description="요청 사항")
     def customer_note_display(self, obj):
         return obj.customer_note or "없음"
@@ -882,15 +885,23 @@ class PartnerBookingAdmin(admin.ModelAdmin):
             field.widget = forms.Select(choices=choices)
         return field
 
+    def get_ordering(self, request):
+        if request.GET.get("visit") == "today":
+            return ("scheduled_at", "pk")
+        return super().get_ordering(request)
+
     def get_queryset(self, request):
         return super().get_queryset(request).filter(
             partner_id__in=staff_partners(request, booking=True)
-        ).select_related("partner", "customer", "vehicle", "assigned_resource", "prepaid_settlement")
+        ).select_related("partner", "customer", "vehicle", "assigned_resource", "prepaid_settlement", "work_order")
 
     def changelist_view(self, request, extra_context=None):
         extra_context = extra_context or {}
         extra_context["title"] = "업체 예약"
         attention = request.GET.get("attention")
+        if request.GET.get("visit") == "today":
+            extra_context["attention_title"] = "오늘 예약 (취소·거절 제외)"
+            return super().changelist_view(request, extra_context=extra_context)
         if attention in ("past", "overdue"):
             extra_context["attention_title"] = (
                 "예약 시간이 지난 확정 건" if attention == "past" else "24시간 이상 미응답"

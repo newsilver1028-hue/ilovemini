@@ -1,19 +1,28 @@
 {% extends "admin/base_site.html" %}
 {% load i18n static partner_format %}
 
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/partner_admin.css' %}?v=20261027-schedule-alert">{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/partner_admin.css' %}?v=20261216-desk">{% endblock %}
 
+{% block content_title %}{% endblock %}
 {% block content %}
 <main class="workshop-dashboard" aria-labelledby="workshop-title">
   <header class="workshop-dashboard__header">
     <div>
-      <p class="workshop-eyebrow">ILOVEMINI · SERVICE DESK</p>
+      <p class="workshop-eyebrow">{{ partner_dashboard.today|date:"Y년 n월 j일 (D)" }}</p>
       <h1 id="workshop-title">정비 운영</h1>
-      <p>{{ partner_dashboard.today|date:"Y년 n월 j일" }} 업무와 차량 입고부터 출고까지 한곳에서 관리합니다.</p>
+
     </div>
     {% if partner_dashboard.can_manage_work %}<div class="workshop-header-actions"><a id="oil-total" class="workshop-queue-open" href="{% url 'partner_admin:package-settlements' %}">선결제 정산 · 예정 {{ partner_dashboard.prepaid_expected|comma }}원</a><a class="workshop-queue-open" href="{{ kakao_channel_settings_url }}">카카오톡 채널 설정</a><a class="workshop-primary-action" href="{% url 'partner_admin:core_partnerworkorder_add' %}">＋ 정비 접수</a></div>{% endif %}
   </header>
   {% if partner_dashboard.can_manage_work %}
+  <form class="desk-search" action="{% url 'partner_admin:core_partnerworkorder_changelist' %}" method="get" role="search">
+    <label class="visually-hidden" for="desk-query">차량번호, 고객명, 연락처, 정비사 또는 작업 번호</label>
+    <input type="search" id="desk-query" name="q" placeholder="차량번호 · 고객명 · 연락처 · 정비사 · 작업 번호" autocomplete="off">
+    <button type="submit">작업 검색</button>
+    <a href="{% url 'partner_admin:core_partnerbooking_changelist' %}">예약 달력</a>
+    <a href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?status__exact=waiting_parts">부품 대기</a>
+    <a href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?status__exact=ready">출고 대기</a>
+  </form>
   {% if partner_dashboard.past_confirmed %}<aside class="workshop-schedule-warning"><a href="{% url 'partner_admin:core_partnerbooking_changelist' %}?attention=past">예약 시간이 지난 확정 건 {{ partner_dashboard.past_confirmed }}건 · 입고 여부 확인</a></aside>{% endif %}
   <div id="oil-links" style="display:flex;flex-wrap:wrap;gap:16px;margin:12px 0">
     <a href="{% url 'partner_admin:package-settlements' %}?state=open">작업 대기</a>
@@ -73,33 +82,39 @@
 
   {% if partner_dashboard.can_manage_work %}
   <section class="workshop-metrics" aria-label="오늘 운영 현황">
-    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerbooking_changelist' %}">
-      <span>오늘 예약</span><strong>{{ partner_dashboard.today_bookings }}</strong><small>예약 일정 확인</small>
+    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerbooking_changelist' %}?visit=today">
+      <span>오늘 예약</span><strong>{{ partner_dashboard.today_bookings }}</strong><small>취소·거절 제외 · 시간순</small>
     </a>
     <a class="workshop-metric" href="{% url 'partner_admin:core_partnerbooking_changelist' %}?status=requested">
       <span>새 예약 요청</span><strong>{{ partner_dashboard.booking_requests }}</strong><small>확정 또는 응답</small>
     </a>
-    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerworkorder_changelist' %}">
+    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?flow=active">
       <span>진행 중 작업</span><strong>{{ partner_dashboard.active_orders }}</strong><small>접수부터 출고 대기까지</small>
     </a>
-    <a class="workshop-metric workshop-metric--attention" href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?status=waiting_approval">
+    <a class="workshop-metric workshop-metric--attention" href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?status__exact=waiting_approval">
       <span>고객 승인 대기</span><strong>{{ partner_dashboard.awaiting_approval }}</strong><small>견적 확인 필요</small>
+    </a>
+    <a class="workshop-metric{% if partner_dashboard.due_count %} workshop-metric--attention{% endif %}" href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?flow=due">
+      <span>미수 작업 · 전체 기간</span><strong>{{ partner_dashboard.receivable|comma }}원</strong><small>{{ partner_dashboard.due_count }}건 · 취소 제외</small>
     </a>
     <a class="workshop-metric" href="{% url 'partner_admin:core_partnerpart_changelist' %}?stock=low">
       <span>재주문 확인</span><strong>{{ partner_dashboard.low_stock_parts }}</strong><small>기준 재고 이하 부품</small>
     </a>
-    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerfinancialentry_changelist' %}?kind=income">
+    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerfinancialentry_changelist' %}?kind__exact=income&amp;occurred_at__year={{ partner_dashboard.today|date:'Y' }}&amp;occurred_at__month={{ partner_dashboard.today|date:'n' }}">
       <span>이번 달 장부 입금</span><strong>{{ partner_dashboard.month_income|comma }}원</strong><small>직접 등록한 입금 기록</small>
     </a>
-    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerfinancialentry_changelist' %}?kind=expense">
+    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerfinancialentry_changelist' %}?kind__exact=expense&amp;occurred_at__year={{ partner_dashboard.today|date:'Y' }}&amp;occurred_at__month={{ partner_dashboard.today|date:'n' }}">
       <span>이번 달 장부 경비</span><strong>{{ partner_dashboard.month_expense|comma }}원</strong><small>직접 등록한 경비 기록</small>
     </a>
   </section>
 
+  {% if partner_dashboard.excess_count %}
+    <p class="desk-notice"><a href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?flow=excess">선수·초과 수납 {{ partner_dashboard.excess_count }}건 · {{ partner_dashboard.excess|comma }}원 확인</a></p>
+  {% endif %}
   <section class="workshop-panel workshop-action-queue" aria-labelledby="workshop-queue-title">
     <div class="workshop-panel__heading">
       <div><p class="workshop-eyebrow">NEXT ACTIONS</p><h2 id="workshop-queue-title">먼저 처리할 업무 <span class="workshop-queue-count">{{ partner_dashboard.action_queue|length }}</span></h2></div>
-      <span class="workshop-queue-note">승인·출고·예약 응답 순으로 표시</span>
+      <span class="workshop-queue-note">승인·출고·예약 응답 순 · 최대 12건</span>
     </div>
     {% if partner_dashboard.action_queue %}
       <ul class="workshop-queue-list">

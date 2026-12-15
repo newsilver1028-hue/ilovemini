@@ -1,7 +1,74 @@
 {% extends "admin/change_form.html" %}
 {% load static %}
 
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/partner_admin.css' %}?v=20261026-workshop-3">{% endblock %}
+{% block extrastyle %}
+{{ block.super }}<link rel="stylesheet" href="{% static 'core/partner_admin.css' %}?v=20261026-workshop-3">
+<style>
+  #partnerworkorder_form .order-jump {
+    position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap;
+    margin-bottom: 16px; padding: 4px; gap: 4px; border: 1px solid var(--border-color);
+    border-radius: 10px; background: var(--body-bg);
+  }
+  #partnerworkorder_form .order-jump a {
+    flex: 1; display: flex; align-items: center; justify-content: center;
+    padding: 0 4px; min-height: 40px; border-radius: 6px; white-space: nowrap;
+    color: var(--body-fg); font-weight: 600; font-size: .875rem;
+  }
+  #partnerworkorder_form .order-jump a:is(:hover, :focus-visible) {
+    background: var(--darkened-bg); text-decoration: underline; text-underline-offset: 4px;
+  }
+  #partnerworkorder_form :is(.fieldset-heading, .inline-group, input, select, textarea) { scroll-margin-top: 70px; }
+  #partnerworkorder_form :is(.fieldset-heading, .inline-group):target { box-shadow: inset 4px 0 var(--link-fg); }
+  #partnerworkorder_form .tabular { overflow-x: auto; }
+  #lines-group.order-grid { container-type: inline-size; }
+  #lines-group.order-grid :is(table, tbody, tr.add-row, tr.add-row td, tr.row-form-errors, tr.row-form-errors td) {
+    display: block; box-sizing: border-box; width: 100%; overflow: visible;
+  }
+  #lines-group.order-grid thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  #lines-group.order-grid tr.form-row:not(.empty-form) {
+    display: grid; grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 12px; padding: 16px; background: var(--body-bg); border-bottom: 1px solid var(--border-color);
+  }
+  #lines-group.order-grid tr.form-row td {
+    min-width: 0; padding: 0; border: 0; grid-column: span 2; overflow-wrap: anywhere;
+    background: transparent !important; /* Override admin.css per-cell hover in dark mode. */
+  }
+  #lines-group.order-grid tr.form-row :is(td.original, td.delete:empty) { display: none; }
+  #lines-group.order-grid tr.form-row :is(.field-preset, .field-part, .field-quantity, .field-unit_price_krw) { grid-column: span 3; }
+  #lines-group.order-grid tr.form-row .field-description { grid-column: span 4; }
+  #lines-group.order-grid .line-label {
+    display: block; margin: 0 0 4px; color: var(--body-fg); font-size: .8125rem; font-weight: 600;
+  }
+  #lines-group.order-grid .related-widget-wrapper { display: flex; align-items: center; width: 100%; min-width: 0; }
+  #lines-group.order-grid .related-widget-wrapper select { flex: 1 1 0; }
+  #lines-group.order-grid :is(select, input:not([type="checkbox"])) {
+    box-sizing: border-box; min-height: 38px; width: 100%; min-width: 0; max-width: 100%; margin: 0;
+  }
+  #lines-group.order-grid .delete { align-self: end; text-align: center; }
+  #lines-group.order-grid .delete input[type=checkbox] { width: 20px; height: 20px; margin: 9px; }
+  #lines-group.order-grid .inline-deletelink {
+    padding: 0 8px; width: auto; height: auto; min-height: 38px; display: inline-flex;
+    align-items: center; background: none; text-indent: 0; color: var(--error-fg);
+  }
+  #lines-group.order-grid .add-row a { display: inline-flex; min-height: 30px; align-items: center; background-position: left center; }
+  @container (max-width: 940px) {
+    #lines-group.order-grid tr.form-row .field-preset { grid-column: span 8; }
+    #lines-group.order-grid tr.form-row .field-kind { grid-column: span 4; }
+    #lines-group.order-grid tr.form-row :is(.field-part, .field-description) { grid-column: span 6; }
+  }
+  @container (max-width: 580px) {
+    #lines-group.order-grid tr.form-row:not(.empty-form) { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px; }
+    #lines-group.order-grid tr.form-row td:not(.original) { grid-column: auto; }
+    #lines-group.order-grid tr.form-row td:is(.field-preset, .field-part, .field-description, .field-kind) { grid-column: 1 / -1; }
+  }
+  @media (max-width: 480px) {
+    #partnerworkorder_form .order-jump a { font-size: .8125rem; }
+    #partnerworkorder_form .order-jump .order-history { display: none; }
+  }
+</style>
+{% endblock %}
 
 {% block object-tools-items %}
   {% if original %}
@@ -14,4 +81,42 @@
   {{ block.super }}
 {% endblock %}
 
-{% block form_top %}{{ block.super }}{% if original %}<input type="hidden" name="_work_order_version" value="{{ original.updated_at|date:'c' }}">{% endif %}{% endblock %}
+{% block form_top %}
+  {{ block.super }}
+  {% if original %}<input type="hidden" name="_work_order_version" value="{{ original.updated_at|date:'c' }}">{% endif %}
+  <nav class="order-jump" aria-label="작업지시 항목 바로가기">
+    <a href="#fieldset-0-0-heading">접수</a>
+    <a href="#fieldset-0-1-heading">점검·작업</a>
+    {% for inline in inline_admin_formsets %}
+      {% if inline.formset.prefix == "lines" %}<a href="#lines-group">정비 항목</a>{% endif %}
+    {% endfor %}
+    <a href="#fieldset-0-2-heading">수납</a>
+    <a class="order-history" href="#fieldset-0-3-heading">차량 이력</a>
+  </nav>
+{% endblock %}
+
+{% block after_related_objects %}
+  {{ block.super }}
+  <script>
+    (() => {
+      const group = document.getElementById("lines-group");
+      const table = group?.querySelector("table");
+      if (!table || !CSS.supports("container-type: inline-size")) return;
+      // Django clones the empty row and renumbers label for attributes along with field IDs.
+      const titles = Array.from(table.tHead.rows[0].cells, th => th.textContent.trim());
+      for (const row of table.querySelectorAll("tbody tr.form-row")) {
+        for (const cell of row.cells) {
+          const title = titles[cell.cellIndex];
+          const field = cell.querySelector("select, input:not([type=hidden]), textarea");
+          if (!title || (!field && !cell.querySelector("p"))) continue;
+          const label = document.createElement(field ? "label" : "span");
+          label.className = "line-label";
+          label.textContent = title;
+          if (field) label.htmlFor = field.id;
+          cell.prepend(label);
+        }
+      }
+      group.classList.add("order-grid");
+    })();
+  </script>
+{% endblock %}
