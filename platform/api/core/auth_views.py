@@ -252,6 +252,11 @@ class NaverCallbackView(APIView):
             if not profile.get("id"):
                 return Response({"detail": "네이버 회원 정보를 확인할 수 없습니다."}, status=502)
             sealed_grant = seal_grant(grant)
+            # Cafe publish can run before /complete copies the ticket. An existing
+            # member's grant has to be on the identity as soon as Naver accepts the code.
+            existing = NaverIdentity.objects.filter(subject=str(profile.get("id") or "")[:64]).first()
+            if existing:
+                save_identity_grant(existing, grant)
         except NaverUnavailable:
             return Response({"detail": "네이버 인증 서버에 연결하지 못했습니다."}, status=502)
         ticket = secrets.token_urlsafe(32)

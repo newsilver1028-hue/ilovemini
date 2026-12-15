@@ -307,3 +307,48 @@ class NaverCafeTokenTests(TestCase):
         self.assertEqual(result.json()["article"], "48", result.json())
         self.assert_bearer(self.http.call_args, "fresh-access-token")
         self.http.assert_called_once()
+
+    def test_login_callback_saves_grant_before_complete_and_clears_cached_024(self):
+        from django.core import signing
+        client = APIClient()
+        started = client.post("/api/auth/naver/start/")
+        state = parse_qs(urlparse(started.data["authorization_url"]).query)["state"][0]
+        with patch("core.auth_views.issue_grant", return_value={
+            "access_token": "callback-access-token",
+            "refresh_token": "callback-refresh-token",
+            "expires_in": 3600,
+        }), patch("core.auth_views.get_profile", return_value={"id": self.identity.subject, "nickname": "미니"}):
+            callback = client.get("/api/auth/naver/callback/", {"state": state, "code": "oauth-code"})
+        self.assertEqual(callback.status_code, 302)
+        self.identity.refresh_from_db()
+        self.assertEqual(open_grant(self.identity.oauth_grant)["access_token"], "callback-access-token")
+        self.assertNotIn("callback-access-token", self.identity.oauth_grant)
+        key = signing.loads(self.note, salt=f"doctor.note.{self.user.pk}")[0]
+        CafeQuestion.objects.create(
+            key=key, member=self.user, status="failed", error_code="401/024",
+            expires=timezone.now() + timedelta(hours=1),
+        )
+        self.http.side_effect = None
+        self.http.return_value = posted(50)
+        with self.assertLogs("core.cafe_question", level="INFO") as logs:
+            result = self.publish()
+        self.assertEqual(result.json()["article"], "50", result.json())
+        self.assert_bearer(self.http.call_args, "callback-access-token")
+        text = "\n".join(logs.output)
+        self.assertIn("branch=", text)
+        self.assertNotIn("callback-access-token", text)
+        self.assertNotIn("callback-refresh-token", text)
+
+    def test_fresh_token_rejected_by_cafe_is_not_another_reconnect(self):
+        self.store("fresh-access-token", "")
+        self.http.side_effect = None
+        self.http.return_value = rejected()
+        with self.assertLogs("core.cafe_question", level="INFO") as logs:
+            result = self.publish()
+        self.assertNotIn("다시 연결", result.json()["detail"])
+        self.assertIn("카페 글쓰기 API", result.json()["detail"])
+        self.assertIn("(401/024)", result.json()["detail"])
+        self.http.assert_called_once()
+        text = "\n".join(logs.output)
+        self.assertIn("refresh=rejected", text)
+        self.assertNotIn("fresh-access-token", text)
