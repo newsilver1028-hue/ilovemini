@@ -620,9 +620,10 @@ class PartnerAdminSite(AdminSite):
         add_sheet("예약", ["예약 ID", "업체 ID", "고객 계정 ID", "차량 ID", "시작 시각", "소요 분", "담당 자원 ID", "정비 종류", "상태", "연락처", "고객 요청", "업체 메모"],
             PartnerBooking.objects.filter(partner_id__in=partner_ids).order_by("partner_id", "pk"),
             lambda x: [x.pk, x.partner_id, x.customer_id, x.vehicle_id or "", timezone.localtime(x.scheduled_at).isoformat(), x.duration_minutes, x.assigned_resource_id or "", x.service_type, x.get_status_display(), x.contact_phone, x.customer_note, x.partner_note])
-        add_sheet("주간일정", ["일정 ID", "업체 ID", "요일", "개점", "폐점", "예약 간격(분)", "휴무"],
+        add_sheet("주간일정", ["일정 ID", "업체 ID", "요일", "개점", "폐점", "예약 간격(분)", "휴무", "휴게 시작", "휴게 종료"],
             PartnerWeeklySchedule.objects.filter(partner_id__in=partner_ids).order_by("partner_id", "weekday"),
-            lambda x: [x.pk, x.partner_id, x.weekday, x.opens_at.isoformat() if x.opens_at else "", x.closes_at.isoformat() if x.closes_at else "", x.slot_interval_minutes, x.is_closed])
+            lambda x: [x.pk, x.partner_id, x.weekday, x.opens_at.isoformat() if x.opens_at else "", x.closes_at.isoformat() if x.closes_at else "", x.slot_interval_minutes, x.is_closed,
+                       x.break_start.isoformat() if x.break_start else "", x.break_end.isoformat() if x.break_end else ""])
         add_sheet("일정 예외", ["예외 ID", "업체 ID", "날짜", "휴무", "개점", "폐점", "메모"],
             PartnerScheduleException.objects.filter(partner_id__in=partner_ids).order_by("partner_id", "date"),
             lambda x: [x.pk, x.partner_id, x.date.isoformat(), x.is_closed, x.opens_at.isoformat() if x.opens_at else "", x.closes_at.isoformat() if x.closes_at else "", x.note])
@@ -737,7 +738,7 @@ class PartnerBookingAdminForm(forms.ModelForm):
         if resource and self.instance.partner_id and resource.partner_id != self.instance.partner_id:
             self.add_error("assigned_resource", "해당 예약 업체에 등록된 정비사·작업대만 배정할 수 있습니다.")
         if self.instance.pk:
-            from .booking_schedule import is_slot_available
+            from .booking_schedule import BOOKING_OVERLAP_REASON, is_slot_available
             # ModelAdmin's POST transaction retains this same workshop lock
             # used by API booking creation until the edit has been saved.
             Partner.objects.select_for_update().get(pk=self.instance.partner_id)
@@ -757,7 +758,7 @@ class PartnerBookingAdminForm(forms.ModelForm):
                         exclude_booking_id=self.instance.pk, resource_id=resource.pk if resource else None)
                     previous = PartnerBooking.objects.get(pk=self.instance.pk)
                     extension = duration > previous.duration_minutes and start == previous.scheduled_at
-                    if not available and not extension:
+                    if not available and not (extension and reason == BOOKING_OVERLAP_REASON):
                         self.add_error("scheduled_at", reason)
         return data
 
@@ -1015,7 +1016,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
         # Capacity matters while a booking still occupies a live slot. A
         # conflicting request must remain rejectable, and completed bookings
         # must not be blocked by another reservation's current schedule.
-        from .booking_schedule import ACTIVE_BOOKING_STATUSES, is_slot_available
+        from .booking_schedule import ACTIVE_BOOKING_STATUSES, BOOKING_OVERLAP_REASON, is_slot_available
         if obj.status in ACTIVE_BOOKING_STATUSES:
             available, reason = is_slot_available(
                 obj.partner, obj.scheduled_at, obj.duration_minutes,
@@ -1025,7 +1026,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
                 obj.duration_minutes > previous["duration_minutes"]
                 and obj.scheduled_at == previous["scheduled_at"]
             )
-            if not available and not duration_extension:
+            if not available and not (duration_extension and reason == BOOKING_OVERLAP_REASON):
                 raise ValidationError({"duration_minutes": reason})
         super().save_model(request, obj, form, change)
         if obj.status != previous["status"]:
@@ -1088,9 +1089,9 @@ class PartnerServiceDurationAdmin(PartnerScopedScheduleAdmin):
 
 @admin.register(PartnerWeeklySchedule, site=partner_admin_site)
 class PartnerWeeklyScheduleAdmin(PartnerScopedScheduleAdmin):
-    list_display = ("partner", "weekday", "opens_at", "closes_at", "slot_interval_minutes", "is_closed")
-    list_editable = ("opens_at", "closes_at", "slot_interval_minutes", "is_closed")
-    fields = ("partner", "weekday", "opens_at", "closes_at", "slot_interval_minutes", "is_closed")
+    list_display = ("partner", "weekday", "opens_at", "closes_at", "slot_interval_minutes", "is_closed", "break_start", "break_end")
+    list_editable = ("opens_at", "closes_at", "slot_interval_minutes", "is_closed", "break_start", "break_end")
+    fields = ("partner", "weekday", "opens_at", "closes_at", "slot_interval_minutes", "is_closed", "break_start", "break_end")
 
 
 @admin.register(PartnerScheduleException, site=partner_admin_site)

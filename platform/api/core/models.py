@@ -551,6 +551,8 @@ class PartnerWeeklySchedule(models.Model):
     closes_at = models.TimeField("마감", null=True, blank=True)
     is_closed = models.BooleanField("휴무", default=False)
     slot_interval_minutes = models.PositiveSmallIntegerField("예약 시작 간격(분)", default=30)
+    break_start = models.TimeField("휴게 시작", null=True, blank=True)
+    break_end = models.TimeField("휴게 종료", null=True, blank=True)
 
     class Meta:
         verbose_name = "주간 예약 운영시간"
@@ -564,6 +566,14 @@ class PartnerWeeklySchedule(models.Model):
             raise ValidationError({"slot_interval_minutes": "예약 시작 간격은 30분 또는 60분으로 설정해 주세요."})
         if not self.is_closed and (not self.opens_at or not self.closes_at or self.opens_at >= self.closes_at):
             raise ValidationError({"closes_at": "운영일에는 예약 시작과 마감 시간을 입력하고, 마감은 시작보다 늦게 설정해 주세요."})
+        if (self.break_start is None) != (self.break_end is None):
+            missing = "break_start" if self.break_start is None else "break_end"
+            raise ValidationError({missing: "휴게 시작과 종료를 모두 입력하거나 모두 비워 주세요."})
+        if self.break_start is not None:
+            if self.break_start >= self.break_end:
+                raise ValidationError({"break_end": "휴게 종료는 시작보다 늦어야 합니다."})
+            if not self.opens_at or not self.closes_at or self.break_start < self.opens_at or self.break_end > self.closes_at:
+                raise ValidationError({"break_start": "휴게시간을 영업시간 안에 설정해 주세요."})
 
     def __str__(self):
         label = dict(self.WEEKDAYS).get(self.weekday, "요일")

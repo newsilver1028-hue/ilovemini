@@ -24,16 +24,30 @@ def service_duration(partner, service_name):
     return config.duration_minutes if config else 60
 
 
-def opening_window(partner, day):
+def _day_schedule(partner, day):
+    """Date overrides change opening hours, but keep the weekly break."""
     exception = PartnerScheduleException.objects.filter(partner=partner, date=day).first()
-    if exception:
-        if exception.is_closed:
-            return None
-        return exception.opens_at, exception.closes_at, 30
+    if exception and exception.is_closed:
+        return None, None
     weekly = PartnerWeeklySchedule.objects.filter(partner=partner, weekday=day.weekday()).first()
-    if not weekly or weekly.is_closed:
-        return None
-    return weekly.opens_at, weekly.closes_at, weekly.slot_interval_minutes
+    if exception:
+        window = exception.opens_at, exception.closes_at, 30
+    elif weekly and not weekly.is_closed:
+        window = weekly.opens_at, weekly.closes_at, weekly.slot_interval_minutes
+    else:
+        return None, None
+    pause = None
+    if weekly and weekly.break_start is not None and weekly.break_end is not None:
+        pause = _aware(day, weekly.break_start), _aware(day, weekly.break_end)
+    return window, pause
+
+
+def opening_window(partner, day):
+    return _day_schedule(partner, day)[0]
+
+
+def _overlaps_break(pause, start, end):
+    return pause is not None and start < pause[1] and end > pause[0]
 
 
 def _aware(day, clock):
@@ -43,7 +57,7 @@ def _aware(day, clock):
 def is_slot_available(partner, starts_at, duration_minutes, *, exclude_booking_id=None, resource_id=None, exclude_order=None):
     local_start = timezone.localtime(starts_at)
     day = local_start.date()
-    window = opening_window(partner, day)
+    window, pause = _day_schedule(partner, day)
     if not window:
         return False, "업체 휴무일이거나 예약 운영시간이 설정되지 않았습니다."
     if window:
@@ -57,6 +71,8 @@ def is_slot_available(partner, starts_at, duration_minutes, *, exclude_booking_i
         if minutes_from_open % interval or starts_at.second or starts_at.microsecond:
             return False, f"예약 시작 시각은 {interval}분 간격으로 선택해 주세요."
     end_at = starts_at + timedelta(minutes=duration_minutes)
+    if _overlaps_break(pause, starts_at, end_at):
+        return False, "작업 시간이 업체 휴게시간과 겹칩니다. 다른 시간을 선택해 주세요."
     from .models import OilOrder
     holds = OilOrder.objects.filter(partner=partner, status="waiting",
         expires__gt=timezone.now(), scheduled_at__lt=end_at, scheduled_at__gt=starts_at-timedelta(hours=8))
@@ -99,7 +115,7 @@ def is_slot_available(partner, starts_at, duration_minutes, *, exclude_booking_i
 
 
 def available_slots(partner, day, service_name):
-    window = opening_window(partner, day)
+    window, pause = _day_schedule(partner, day)
     if not window:
         configured = PartnerWeeklySchedule.objects.filter(partner=partner).exists() or PartnerScheduleException.objects.filter(partner=partner, date=day).exists()
         return {"configured": configured,
@@ -142,7 +158,7 @@ def available_slots(partner, day, service_name):
         else:
             busy = False
         busy = busy or any(row.starts_at < end_at and row.ends_at > current for row in blocks)
-        ok = not busy
+        ok = not busy and not _overlaps_break(pause, current, end_at)
         if ok and current > timezone.now():
             slots.append(timezone.localtime(current).isoformat())
         current += timedelta(minutes=interval)

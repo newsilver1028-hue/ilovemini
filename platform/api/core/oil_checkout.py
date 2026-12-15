@@ -71,6 +71,10 @@ def checkout(request, partner_id):
             if not (existing.package_id == rate.pk and existing.vehicle_id == payload.get("vehicle") and same_time
                     and existing.price == rate.price and existing.partner_id == shop.pk):
                 return Response({"detail":"진행 중인 결제가 있습니다. 10분 이내에 만료됩니다."},status=409)
+            available, reason = is_slot_available(shop, existing.scheduled_at, existing.duration_minutes,
+                                                  exclude_order=existing.pk)
+            if not available:
+                return Response({"detail": reason}, status=409)
             order = existing
         else:
             serializer = PartnerBookingSerializer(data=payload,context={"request":request})
@@ -195,6 +199,13 @@ def pay(request, token):
             return JsonResponse({"state":"retry"},status=503)
     options = None
     if enabled() and order.status == "waiting" and timezone.now()<order.expires:
+        # A pending checkout may predate a change to the workshop schedule.
+        # Always allow provider returns and payment status checks.
+        if "return" not in request.GET:
+            available, reason = is_slot_available(order.partner, order.scheduled_at, order.duration_minutes,
+                                                  exclude_order=order.pk)
+            if not available:
+                return HttpResponse(reason, status=409, content_type="text/plain; charset=utf-8")
         options = dict(storeId=os.environ["PORTONE_STORE_ID"],channelKey=os.environ["PORTONE_CHANNEL_KEY"],
             paymentId=ref,orderName=order.name,totalAmount=order.price,currency="CURRENCY_KRW",
             payMethod="CARD",redirectUrl=request.build_absolute_uri(request.path)+"?return=1")
