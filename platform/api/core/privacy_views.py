@@ -4,6 +4,10 @@ from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
 
+def privacy_contact_email():
+    return os.getenv("PRIVACY_CONTACT_EMAIL", "bimmerang@naver.com")
+
+
 @require_GET
 def privacy_policy(request):
     return render(
@@ -15,14 +19,19 @@ def privacy_policy(request):
             "business_registration_number": os.getenv(
                 "PRIVACY_BUSINESS_REGISTRATION_NUMBER", "120-11-92135"
             ),
-            "privacy_contact_phone": os.getenv(
-                "PRIVACY_CONTACT_PHONE", "0507-1416-5035"
+            "privacy_contact_email": privacy_contact_email(),
+            "effective_date": os.getenv(
+                "PRIVACY_POLICY_EFFECTIVE_DATE",
+                "2026년 12월 15일",
             ),
-            "effective_date": os.getenv("PRIVACY_POLICY_EFFECTIVE_DATE", "2026년 10월 24일"),
         },
     )
 
 
 @require_GET
 def terms_of_service(request):
-    return render(request, "public/terms_of_service.html")
+    return render(
+        request,
+        "public/terms_of_service.html",
+        {"privacy_contact_email": privacy_contact_email()},
+    )

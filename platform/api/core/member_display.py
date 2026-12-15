@@ -10,6 +10,8 @@ logger = logging.getLogger(__name__)
 
 
 def member_nickname(user):
+    if user is None:
+        return "탈퇴한 회원"
     try:
         identity = user.naver_identity
         nickname = identity.cafe_nickname or identity.nickname

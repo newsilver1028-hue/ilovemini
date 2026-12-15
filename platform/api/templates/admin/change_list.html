@@ -60,7 +60,7 @@
         <article class="booking-day-card">
           <header><strong>{{ booking.scheduled_at|date:"H:i" }} · {{ booking.partner.name }}{% if booking.partner.branch_label %} {{ booking.partner.branch_label }}{% endif %}</strong><span>{{ booking.get_status_display }}</span></header>
           <dl>
-            <div><dt>회원</dt><dd>{% if booking.customer.naver_identity.cafe_nickname %}{{ booking.customer.naver_identity.cafe_nickname }}{% elif booking.customer.apple_identity.cafe_nickname %}{{ booking.customer.apple_identity.cafe_nickname }}{% else %}회원 #{{ booking.customer_id }}{% endif %}</dd></div>
+            <div><dt>회원</dt><dd>{% if not booking.customer_id %}탈퇴한 회원{% elif booking.customer.naver_identity.cafe_nickname %}{{ booking.customer.naver_identity.cafe_nickname }}{% elif booking.customer.apple_identity.cafe_nickname %}{{ booking.customer.apple_identity.cafe_nickname }}{% else %}회원 #{{ booking.customer_id }}{% endif %}</dd></div>
             <div><dt>차량</dt><dd>{% if booking.vehicle %}{{ booking.vehicle.plate_number|default:"번호 미등록" }} · {{ booking.vehicle.model_name }}{% else %}차량 정보 없음{% endif %}</dd></div>
             <div><dt>연락처</dt><dd>{{ booking.contact_phone|default:"미등록" }}</dd></div>
             <div><dt>요청 정비</dt><dd>{{ booking.service_type }}</dd></div>

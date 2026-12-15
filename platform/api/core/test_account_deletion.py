@@ -7,11 +7,24 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from uuid import uuid4
+
+from django.apps import apps
+
 from .models import (
     AppleIdentity,
+    CafeQuestion,
+    DoctorNote,
     LedgerEntry,
     NaverIdentity,
     Partner,
+    PartnerBooking,
+    PartnerCustomer,
+    PartnerQuoteShare,
+    PartnerVehicle,
+    PartnerWorkOrder,
+    PointTransaction,
+    ServiceEstimate,
     Vehicle,
     VehicleOwnership,
     LedgerEvidence,
@@ -168,3 +181,129 @@ class AccountDeletionTests(TestCase):
         self.user.refresh_from_db()
         self.assertFalse(self.user.is_active)
         self.assertFalse(AppleIdentity.objects.filter(user=self.user).exists())
+
+    def test_deletion_detaches_estimates_and_work_orders_without_leaving_pii(self):
+        self.user.first_name = "홍길동"
+        self.user.email = "gildong@example.com"
+        self.user.save(update_fields=["first_name", "email"])
+        NaverIdentity.objects.create(
+            user=self.user, subject="naver-pii-subject", name="홍길동",
+            email="gildong@example.com", mobile="010-5555-1212", nickname="길동닉",
+        )
+        vehicle = Vehicle.objects.create(
+            model_name="MINI Cooper", plate_number="12가3456", nickname="홍길동차",
+        )
+        VehicleOwnership.objects.create(user=self.user, vehicle=vehicle)
+        partner = Partner.objects.create(name="장부 보존 업체")
+        booking = PartnerBooking.objects.create(
+            customer=self.user, partner=partner, vehicle=vehicle,
+            scheduled_at=timezone.now() + timedelta(days=1), service_type="브레이크 점검",
+            contact_phone="010-5555-1212",
+            customer_note="홍길동 010-5555-1212 점검 부탁",
+            partner_note="고객 홍길동 전화 010-5555-1212",
+        )
+        ServiceEstimate.objects.create(
+            booking=booking, revision=1, total_krw=80000, status="sent",
+            note="홍길동님 010-5555-1212 로 연락",
+            items=[{"name": "패드", "memo": "차량 12가3456 홍길동"}],
+        )
+        workshop_customer = PartnerCustomer.objects.create(
+            partner=partner, name="홍길동", phone="010-5555-1212",
+        )
+        workshop_vehicle = PartnerVehicle.objects.create(
+            partner=partner, customer=workshop_customer, plate_number="12가3456",
+            model_name="MINI Cooper", vin="WBA12345678901234", notes="홍길동 차",
+        )
+        order = PartnerWorkOrder.objects.create(
+            partner=partner, booking=booking, vehicle=vehicle,
+            customer=workshop_customer, partner_vehicle=workshop_vehicle,
+            customer_name="홍길동", contact_phone="010-5555-1212",
+            plate_number="12가3456", vehicle_model="MINI Cooper",
+            customer_concern="홍길동 차량 12가3456 브레이크",
+            items=[{"title": "패드", "memo": "gildong@example.com"}],
+        )
+        share = PartnerQuoteShare.objects.create(
+            work_order=order,
+            snapshot={
+                "customer_name": "홍길동",
+                "contact_phone": "010-5555-1212",
+                "plate_number": "12가3456",
+                "customer_concern": "홍길동 브레이크",
+                "items": [{"memo": "gildong@example.com"}],
+                "partner_name": "장부 보존 업체",
+                "total_krw": 80000,
+            },
+            expires_at=timezone.now() + timedelta(days=2),
+        )
+        PointTransaction.objects.create(
+            user=self.user, transaction_type=PointTransaction.Type.ATTENDANCE,
+            points_delta=100, memo="홍길동 010-5555-1212 출석",
+        )
+        DoctorNote.objects.create(
+            token=uuid4(), member=self.user, question="노트 홍길동 010-5555-1212",
+            answer="답변", kind="guide",
+        )
+        CafeQuestion.objects.create(
+            key=uuid4(), member=self.user, sealed="sealed-홍길동-010-5555-1212",
+            expires=timezone.now() + timedelta(hours=1), status="posted", article="99",
+        )
+
+        response = self.client.delete("/api/me/account/")
+
+        self.assertEqual(response.status_code, 204)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_active)
+        self.assertEqual(self.user.email, "")
+        self.assertEqual(self.user.first_name, "")
+        booking.refresh_from_db()
+        self.assertIsNone(booking.customer_id)
+        self.assertEqual(booking.contact_phone, "")
+        self.assertEqual(booking.customer_note, "")
+        self.assertNotIn("홍길동", booking.partner_note)
+        self.assertTrue(ServiceEstimate.objects.filter(booking=booking, total_krw=80000).exists())
+        order = PartnerWorkOrder.objects.get(booking=booking)
+        self.assertEqual(order.customer_name, "")
+        self.assertEqual(order.contact_phone, "")
+        self.assertEqual(order.plate_number, "")
+        workshop_vehicle.refresh_from_db()
+        self.assertNotEqual(workshop_vehicle.plate_number, "12가3456")
+        self.assertEqual(workshop_vehicle.vin, "")
+        self.assertEqual(workshop_vehicle.notes, "")
+        share.refresh_from_db()
+        self.assertIsNotNone(share.revoked_at)
+        self.assertNotIn("홍길동", str(share.snapshot))
+        self.assertNotIn("12가3456", str(share.snapshot))
+        self.assertEqual(self.client.get(f"/q/{share.token}/").status_code, 404)
+        self.assertEqual(PointTransaction.objects.get(user=self.user).points_delta, 100)
+        self.assertNotIn("홍길동", PointTransaction.objects.get(user=self.user).memo)
+        self.assertFalse(DoctorNote.objects.filter(member=self.user).exists())
+        self.assertFalse(CafeQuestion.objects.filter(member=self.user).exists())
+        self.assertFalse(NaverIdentity.objects.filter(user=self.user).exists())
+        blob = []
+        for model in apps.get_models():
+            for row in model.objects.all().iterator():
+                for field in model._meta.concrete_fields:
+                    blob.append(str(field.value_from_object(row)))
+        text = "\n".join(blob)
+        for marker in (
+            "홍길동", "010-5555-1212", "01055551212", "gildong@example.com",
+            "12가3456", "길동닉", "홍길동차", "WBA12345678901234",
+        ):
+            self.assertNotIn(marker, text, marker)
+
+    @patch("core.auth_views.detach_partner_records", side_effect=RuntimeError("boom"))
+    def test_unexpected_deletion_failure_keeps_the_account_and_names_a_contact(self, _detach):
+        NaverIdentity.objects.create(
+            user=self.user, subject="naver-rollback-subject", nickname="유지",
+        )
+        response = self.client.delete("/api/me/account/")
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("https://cafe.naver.com/minilover", response.data["detail"])
+        self.assertIn("네이버 카페", response.data["detail"])
+        self.assertIn("삭제되지 않았습니다", response.data["detail"])
+        self.assertNotIn("0507-1416-5035", response.data["detail"])
+        self.assertNotIn("boom", response.data["detail"])
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.is_active)
+        self.assertEqual(self.user.email, "member@example.com")
+        self.assertTrue(NaverIdentity.objects.filter(user=self.user).exists())

@@ -135,7 +135,7 @@ def send_booking_notification(booking):
 
 
 def send_booking_status_notification(booking):
-    if not _ensure_firebase():
+    if booking.customer_id is None or not _ensure_firebase():
         return 0
     devices = list(booking.customer.push_devices.all())
     if not devices:
@@ -154,7 +154,7 @@ def send_booking_status_notification(booking):
 
 def send_booking_schedule_notification(booking):
     """Tell a customer when the workshop changes the booked start time or duration."""
-    if not _ensure_firebase():
+    if booking.customer_id is None or not _ensure_firebase():
         return 0
     devices = list(booking.customer.push_devices.all())
     if not devices:

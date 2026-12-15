@@ -490,7 +490,13 @@ class PartnerBooking(models.Model):
         CANCELLED = "cancelled", "취소"
         COMPLETED = "completed", "완료"
 
-    customer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="partner_bookings")
+    customer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="partner_bookings",
+    )
     partner = models.ForeignKey(Partner, on_delete=models.PROTECT, related_name="bookings")
     vehicle = models.ForeignKey(Vehicle, on_delete=models.SET_NULL, null=True, blank=True, related_name="bookings")
     requested_at = models.DateTimeField(default=timezone.now)
