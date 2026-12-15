@@ -34,7 +34,7 @@ class FullProfileTests(TestCase):
         from rest_framework.test import APIRequestFactory
         factory = APIRequestFactory()
         attempt = NaverOAuthAttempt.objects.create(state_digest=digest('state'), expires_at=timezone.now()+timedelta(minutes=10))
-        with patch('core.auth_views.exchange_code', return_value='token'), patch('core.auth_views.get_profile', return_value=PROFILE):
+        with patch('core.auth_views.issue_grant', return_value={'access_token': 'profileAccessToken', 'refresh_token': 'profileRefreshToken', 'expires_in': 3600}), patch('core.auth_views.get_profile', return_value=PROFILE):
             response = NaverCallbackView.as_view()(factory.get('/', {'state':'state', 'code':'code'}))
         from urllib.parse import urlparse, parse_qs
         ticket = parse_qs(urlparse(response['Location']).query)['ticket'][0]
@@ -47,6 +47,13 @@ class FullProfileTests(TestCase):
             if key != 'id': self.assertEqual(getattr(identity,key), value)
         attempt.refresh_from_db()
         self.assertEqual(attempt.profile_data, {})
+        self.assertEqual(attempt.sealed_grant, "")
         self.assertIsNone(attempt.ticket_digest)
+        from .naver_auth import open_grant
+        saved = open_grant(identity.oauth_grant)
+        self.assertEqual(saved["access_token"], "profileAccessToken")
+        self.assertEqual(saved["refresh_token"], "profileRefreshToken")
+        self.assertNotIn("profileAccessToken", identity.oauth_grant)
+        self.assertNotIn("profileRefreshToken", identity.oauth_grant)
         response = NaverCompleteView.as_view()(factory.post('/', {'ticket':ticket, 'terms_accepted':True, 'privacy_accepted':True}, format='json'))
         self.assertEqual(response.status_code,400)

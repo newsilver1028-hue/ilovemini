@@ -36,7 +36,7 @@ class CafeTest(TestCase):
 
     def authenticate(self,subject='sample'):
         state=self.post('start').json()['state']
-        with patch('core.cafe_question.exchange_code',return_value='test-access'),patch('core.cafe_question.get_profile',return_value={'id':subject}):
+        with patch('core.cafe_question.issue_grant',return_value={'access_token':'test-access','refresh_token':'test-refresh','expires_in':'3600'}),patch('core.cafe_question.get_profile',return_value={'id':subject}):
             self.api.get('/api/auth/naver/callback/',{'code':'test','state':state})
         return state
 

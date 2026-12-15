@@ -22,10 +22,14 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from .models import CafeQuestion, NaverIdentity, Vehicle
-from .naver_auth import exchange_code, get_profile, digest, NaverUnavailable
+from .naver_auth import (issue_grant, get_profile, digest, open_grant, save_identity_grant,
+                         select_access, refresh_identity, grant_expired, NaverRejected, NaverUnavailable)
 from .assistant import private
 
 URL = 'https://openapi.naver.com/v1/cafe/13071593/menu/81/articles'
+EXPIRED = '인증 시간이 지났거나 다른 인증 요청이 시작됐습니다. 다시 연결해 주세요.'
+PERMISSION = '앱의 네이버 카페 글쓰기 API 설정을 확인해 주세요. (401/024)'
+UNREACHABLE = '네이버 인증 서버에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.'
 
 
 def box(state):
@@ -39,9 +43,12 @@ def cafe_callback(state, code):
     ok = False
     if row and code:
         try:
-            token = exchange_code(code, state)
+            grant = issue_grant(code, state)
+            token = grant['access_token']
             subject = get_profile(token).get('id')
-            if subject and NaverIdentity.objects.filter(user_id=row.member_id, subject=subject).exists():
+            identity = NaverIdentity.objects.filter(user_id=row.member_id, subject=subject).first()
+            if identity:
+                save_identity_grant(identity, grant)
                 ok = bool(rows.update(status='ready', sealed=box(state).encrypt(token.encode()).decode()))
         except NaverUnavailable:
             pass
@@ -66,6 +73,42 @@ def clean_photo(file):
         output = io.BytesIO()
         photo.save(output,'JPEG',quality=85)
         return output.getvalue()
+
+
+def auth_rejected(code):
+    return code == '401' or str(code).endswith('/024')
+
+
+def reserve_send(row, key, user, fp, now):
+    if row is None:
+        return CafeQuestion.objects.create(
+            pk=key, member=user, status='sending', fingerprint=fp, expires=now + timedelta(hours=24))
+    row.status = 'sending'
+    row.fingerprint = fp
+    row.expires = now + timedelta(hours=24)
+    row.sealed = ''
+    row.state_hash = None
+    row.error_code = ''
+    row.save()
+    return row
+
+
+def finish_post(identity, token, refreshed, title, body, photo):
+    status, article, code = send(token, title, body, photo)
+    if not auth_rejected(code):
+        return status, article, code, failure(code) if code else ''
+    if refreshed:
+        return 'failed', '', code, PERMISSION
+    try:
+        renewed = refresh_identity(identity)
+    except NaverRejected:
+        return 'failed', '', '401/024', failure('401/024')
+    except NaverUnavailable:
+        return 'failed', '', '', UNREACHABLE
+    status, article, code = send(renewed, title, body, photo)
+    if auth_rejected(code):
+        return 'failed', '', code, PERMISSION
+    return status, article, code, failure(code) if code else ''
 
 
 def failure(code):
@@ -156,11 +199,13 @@ class CafeQuestionView(APIView):
             return Response({'detail':'질문이 만료되었습니다. 다시 질문해 주세요.'},status=403)
         if car and not Vehicle.objects.filter(pk=car,status='active',ownerships__user=user,ownerships__ended_at=None).exists():
             return Response({'detail':'차량을 다시 선택해 주세요.'},status=403)
-        if not NaverIdentity.objects.filter(user=user).exists():
+        identity=NaverIdentity.objects.filter(user=user).first()
+        if identity is None:
             return Response({'detail':'네이버로 로그인한 회원만 등록할 수 있어요.'},status=403)
         action=data['action']
         now=timezone.now()
         photo=None
+        title=body=''
         if action=='publish':
             title=data.get('title','')
             body=data.get('body','')
@@ -173,8 +218,11 @@ class CafeQuestionView(APIView):
                     photo=clean_photo(request.FILES['photo'])
                 except (ValueError,OSError,Image.DecompressionBombError,SyntaxError):
                     return Response({'detail':'4MB 이하 JPG, PNG, WebP 사진을 선택해 주세요.'},status=400)
+        token=None
+        refreshed=False
         with transaction.atomic():
             get_user_model().objects.select_for_update().get(pk=user.pk)
+            identity=NaverIdentity.objects.select_for_update().get(pk=identity.pk)
             rows=CafeQuestion.objects.filter(member=user)
             rows.filter(expires__lte=now,status__in=['ready','auth']).update(status='failed',sealed='',state_hash=None)
             row=rows.select_for_update().filter(pk=key).first()
@@ -184,30 +232,64 @@ class CafeQuestionView(APIView):
                 if not all([settings.NAVER_CLIENT_ID,settings.NAVER_CLIENT_SECRET,settings.NAVER_REDIRECT_URI]):
                     return Response({'detail':'네이버 앱 설정이 필요합니다.'},status=503)
                 state='mdc_'+secrets.token_urlsafe(32)
+                # A previous 024 means the last consent did not yield a usable cafe token.
+                reprompt=bool(row and row.error_code.rsplit('/',1)[-1]=='024')
                 CafeQuestion.objects.update_or_create(pk=key,member=user,defaults={
                     'state_hash':digest(state),'error_code':'','sealed':'','status':'auth','expires':now+timedelta(minutes=10)})
-                query=urlencode(dict(response_type='code',client_id=settings.NAVER_CLIENT_ID,
-                                     redirect_uri=settings.NAVER_REDIRECT_URI,state=state))
-                return Response({'status':'auth','state':state,'url':'https://nid.naver.com/oauth2.0/authorize?'+query})
+                params=dict(response_type='code',client_id=settings.NAVER_CLIENT_ID,
+                            redirect_uri=settings.NAVER_REDIRECT_URI,state=state)
+                if reprompt:
+                    params['auth_type']='reprompt'
+                return Response({'status':'auth','state':state,'url':'https://nid.naver.com/oauth2.0/authorize?'+urlencode(params)})
             state=data.get('state','')
-            if not row or not state or row.state_hash!=digest(state) or row.expires<=now:
-                return Response({'status':'failed','detail':'인증 시간이 지났거나 다른 인증 요청이 시작됐습니다. 다시 연결해 주세요.'})
-            if action=='status' or row.status!='ready':
+            linked=bool(row and state and row.state_hash==digest(state) and row.expires>now)
+            if action=='status' or (linked and row.status!='ready'):
+                if not linked:
+                    return Response({'status':'failed','detail':EXPIRED})
                 return Response({'status':row.status,'detail':failure(row.error_code) if row.error_code else ''})
+            if action!='publish':
+                return Response({'status':'failed','detail':EXPIRED})
+            if row and row.status=='failed' and row.error_code and not linked:
+                grant=open_grant(identity.oauth_grant)
+                if not (auth_rejected(row.error_code) and grant and not grant_expired(grant)):
+                    return Response({'status':'failed','detail':failure(row.error_code)})
             fp=salted_hmac('doctor.post',str(user.pk)+'|'+title+'|'+body,algorithm='sha256').hexdigest()
             previous=rows.filter(fingerprint=fp,status__in=['posted','sending','unknown'],expires__gte=now).first()
             if previous:
                 return Response({'status':previous.status,'article':previous.article})
+            sealed=''
+            if linked and row.sealed:
+                try:
+                    sealed=box(state).decrypt(row.sealed.encode(),ttl=600).decode()
+                except InvalidToken:
+                    sealed=''
+            mode,token=select_access(open_grant(identity.oauth_grant),sealed)
+            if mode=='refresh':
+                refreshed=True
+                token=None
+            elif mode!='ok':
+                return Response({'status':'failed','detail':failure('401/024') if identity.oauth_grant else EXPIRED})
+            else:
+                reserve_send(row,key,user,fp,now)
+        if token is None:
             try:
-                token=box(state).decrypt(row.sealed.encode(),ttl=600).decode()
-            except InvalidToken:
-                return Response({'status':'failed','detail':'인증 시간이 지났거나 다른 인증 요청이 시작됐습니다. 다시 연결해 주세요.'})
-            row.status='sending'
-            row.fingerprint=fp
-            row.expires=now+timedelta(hours=24)
-            row.sealed=''
-            row.state_hash=None
-            row.save()
-        status,article,code=send(token,title,body,photo)
+                token=refresh_identity(identity)
+            except NaverRejected:
+                CafeQuestion.objects.update_or_create(pk=key,member=user,defaults={
+                    'status':'failed','error_code':'401/024','sealed':'','state_hash':None,
+                    'expires':now+timedelta(hours=24)})
+                return Response({'status':'failed','detail':failure('401/024')})
+            except NaverUnavailable:
+                return Response({'status':'failed','detail':UNREACHABLE})
+            with transaction.atomic():
+                get_user_model().objects.select_for_update().get(pk=user.pk)
+                row=CafeQuestion.objects.select_for_update().filter(pk=key,member=user).first()
+                if row and row.status in ('posted','sending','unknown'):
+                    return Response({'status':row.status,'article':row.article})
+                previous=rows.filter(fingerprint=fp,status__in=['posted','sending','unknown'],expires__gte=now).exclude(pk=key).first()
+                if previous:
+                    return Response({'status':previous.status,'article':previous.article})
+                reserve_send(row,key,user,fp,now)
+        status,article,code,detail=finish_post(identity,token,refreshed,title,body,photo)
         CafeQuestion.objects.filter(pk=key).update(status=status,article=article,error_code=code)
-        return Response({'status':status,'article':article,'detail':failure(code) if code else ''})
+        return Response({'status':status,'article':article,'detail':detail})

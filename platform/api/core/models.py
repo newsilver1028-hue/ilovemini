@@ -1101,6 +1101,7 @@ class NaverIdentity(models.Model):
     age = models.CharField("연령대", max_length=32, blank=True)
     birthyear = models.CharField("출생연도", max_length=8, blank=True)
     mobile = models.CharField("휴대전화번호", max_length=32, blank=True)
+    oauth_grant = models.TextField(blank=True, default="", editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
 
@@ -1153,6 +1154,7 @@ class NaverOAuthAttempt(models.Model):
     profile_data = models.JSONField(default=dict, blank=True)
     provider_subject = models.CharField(max_length=64, blank=True)
     nickname = models.CharField(max_length=80, blank=True)
+    sealed_grant = models.TextField(blank=True, default="", editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
     consumed_at = models.DateTimeField(null=True, blank=True)

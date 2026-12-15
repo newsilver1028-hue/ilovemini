@@ -35,7 +35,9 @@ from .models import (NaverOAuthAttempt, MemberConsent, NaverIdentity, AppleIdent
                      PartnerCustomer, PartnerVehicle, PartnerQuoteShare, OilOrder,
                      DoctorNote, DoctorReview, CafeQuestion, WebPushSubscription)
 
-from .naver_auth import digest, exchange_code, get_profile, jwt_pair, sync_identity, user_for_profile, NaverUnavailable
+from .naver_auth import (digest, exchange_code, issue_grant, get_profile, jwt_pair, sync_identity,
+                         user_for_profile, seal_grant, open_grant, save_identity_grant,
+                         clear_expired_oauth_grants, NaverUnavailable)
 from .apple_auth import (apple_revocation_configured, verify_apple_identity,
                          revoke_apple_authorization, AppleAuthorizationUnavailable)
 from .integrity import ledger_record_hash
@@ -206,6 +208,7 @@ class NaverStartView(APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
     def post(self, request):
+        clear_expired_oauth_grants()
         if not settings.NAVER_CLIENT_ID or not settings.NAVER_CLIENT_SECRET or not settings.NAVER_REDIRECT_URI:
             return Response({"detail": "네이버 로그인 설정이 아직 완료되지 않았습니다."}, status=503)
         state = secrets.token_urlsafe(32)
@@ -218,6 +221,7 @@ class NaverCallbackView(APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
     def get(self, request):
+        clear_expired_oauth_grants()
         state = request.query_params.get("state", "")
         code = request.query_params.get("code", "")
         if state.startswith("mdc_"):
@@ -242,10 +246,12 @@ class NaverCallbackView(APIView):
         if request.query_params.get("error") or not code:
             return Response({"detail": "네이버 로그인이 취소되었거나 인증에 실패했습니다."}, status=400)
         try:
-            access_token = exchange_code(code, state)
+            grant = issue_grant(code, state)
+            access_token = grant["access_token"]
             profile = get_profile(access_token)
             if not profile.get("id"):
                 return Response({"detail": "네이버 회원 정보를 확인할 수 없습니다."}, status=502)
+            sealed_grant = seal_grant(grant)
         except NaverUnavailable:
             return Response({"detail": "네이버 인증 서버에 연결하지 못했습니다."}, status=502)
         ticket = secrets.token_urlsafe(32)
@@ -258,9 +264,10 @@ class NaverCallbackView(APIView):
             attempt.provider_subject = str(profile["id"])[:64]
             attempt.nickname = str(profile.get("nickname", ""))[:80]
             attempt.ticket_digest = digest(ticket)
+            attempt.sealed_grant = sealed_grant
             attempt.consumed_at = timezone.now()
             attempt.expires_at = timezone.now() + timedelta(minutes=3)
-            attempt.save(update_fields=["profile_data", "provider_subject", "nickname", "ticket_digest", "consumed_at", "expires_at"])
+            attempt.save(update_fields=["profile_data", "provider_subject", "nickname", "ticket_digest", "sealed_grant", "consumed_at", "expires_at"])
         return NaverAppRedirect(settings.MOBILE_AUTH_REDIRECT_URI + "?" + urlencode({"ticket": ticket}))
 
 class NaverCompleteView(APIView):
@@ -269,6 +276,7 @@ class NaverCompleteView(APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
     def post(self, request):
+        clear_expired_oauth_grants()
         ticket = request.data.get("ticket", "")
         if request.data.get("terms_accepted") is not True or request.data.get("privacy_accepted") is not True:
             return Response({"detail": "이용약관과 개인정보 처리 안내에 동의해야 가입할 수 있습니다."}, status=400)
@@ -284,6 +292,7 @@ class NaverCompleteView(APIView):
             profile = dict(attempt.profile_data or {})
             profile["id"] = attempt.provider_subject
             profile.setdefault("nickname", attempt.nickname)
+            stored_grant = open_grant(attempt.sealed_grant)
             user = user_for_profile(profile)
             now = timezone.now()
             user.last_login = now
@@ -292,10 +301,13 @@ class NaverCompleteView(APIView):
                 "terms_accepted_at": now, "privacy_accepted_at": now,
                 "marketing_opt_in": bool(request.data.get("marketing_opt_in", False)),
             })
+            if stored_grant:
+                save_identity_grant(user.naver_identity, stored_grant)
             attempt.user = user
             attempt.ticket_digest = None
             attempt.profile_data = {}
-            attempt.save(update_fields=["user", "ticket_digest", "profile_data"])
+            attempt.sealed_grant = ""
+            attempt.save(update_fields=["user", "ticket_digest", "profile_data", "sealed_grant"])
             tokens = jwt_pair(user)
         return Response(tokens)
 
@@ -722,7 +734,11 @@ class AccountDeletionView(APIView):
             PartnerReview.objects.filter(user=user).delete()
             PartnerStaff.objects.filter(user=user).delete()
             MemberPreference.objects.filter(user=user).delete()
+            naver_subject = NaverIdentity.objects.filter(user=user).values_list("subject", flat=True).first() or ""
             NaverOAuthAttempt.objects.filter(user=user).delete()
+            if naver_subject:
+                NaverOAuthAttempt.objects.filter(provider_subject=naver_subject).delete()
+            clear_expired_oauth_grants()
             MemberConsent.objects.filter(user=user).delete()
             NaverIdentity.objects.filter(user=user).delete()
             AppleIdentity.objects.filter(user=user).delete()
