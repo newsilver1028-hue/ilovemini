@@ -418,6 +418,10 @@ class AssistantView(APIView):
                         "duplicate": "이미 접수된 요청입니다. 다시 차감하지 않았어요.",
                         "busy": "이전 질문의 답변을 기다리고 있어요.",
                     }
+                    if reason == "limit":
+                        current = quota(user)
+                        if current["available"] and not current["remaining_today"]:
+                            msg["limit"] = "오늘의 AI 정밀 상담이 모두 완료되었습니다.\n내일 다시 상담을 시작하실 수 있습니다.\n\n기본 차량 관리에 관한 사항은 아이러브미니 카페의 미니박사에서 언제든 문의하실 수 있습니다."
                     reply = result(reason, msg[reason])
                 else:
                     charged = True
