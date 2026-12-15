@@ -12,6 +12,15 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from . import models
 
+WHEEL_TIRE_GROUP = "휠·타이어"
+
+
+def active_partner_categories():
+    # The mobile filter recognises the middle dot. Keep the admin's display order.
+    names = models.PartnerServiceCategoryOption.objects.filter(is_active=True).values_list("name", flat=True)
+    return list(dict.fromkeys(WHEEL_TIRE_GROUP if name == "휠.타이어" else name for name in names))
+
+
 PUBLIC_MODELS = {models.Partner, models.PartnerImage, models.PartnerServiceCategoryOption,
     models.Notice, models.Offer, models.SeasonBanner, models.AppContent, models.AppRelease,
     models.AppRuntimeSettings}
@@ -54,11 +63,12 @@ class AppSyncView(APIView):
         windows['notices'] = list(models.Notice.objects.filter(is_published=True,published_at__lte=now).filter(
             Q(expires_at__isnull=True)|Q(expires_at__gt=now)).values_list('pk',flat=True))
         windows['revision'] = setting.public_revision if setting else 1
+        windows['service_categories'] = active_partner_categories()
         revision = hashlib.sha256(json.dumps(windows,sort_keys=True).encode()).hexdigest()[:24]
         response = Response({'public_revision': revision,
             'member_revision': str(setting.member_revision if setting else 1) if request.user.is_authenticated else None,
             'configuration': runtime_configuration(),
-            'service_categories': list(models.PartnerServiceCategoryOption.objects.filter(is_active=True).values_list('name',flat=True))})
+            'service_categories': windows['service_categories']})
         response['Cache-Control'] = 'private, no-store'
         return response
 

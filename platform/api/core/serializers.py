@@ -1,5 +1,8 @@
+from functools import cached_property
+
 from rest_framework import serializers
 from django.utils import timezone
+from .app_sync import WHEEL_TIRE_GROUP, active_partner_categories
 from .models import Vehicle, VehicleOwnership, LedgerEntry, Reminder, Notice, Partner, PartnerReview, Offer, PartnerBooking, PartnerStaff, PartnerWorkResource
 from .integrity import ledger_record_hash, legacy_ledger_record_hash
 from .vehicle_identity import normalize_plate_number
@@ -174,9 +177,31 @@ class NoticeSerializer(serializers.ModelSerializer):
         fields = ["id", "title", "summary", "body", "category", "original_url", "is_pinned", "published_at"]
 
 class PartnerSerializer(serializers.ModelSerializer):
+    service_categories = serializers.SerializerMethodField()
     introduction_images = serializers.SerializerMethodField()
     storefront_photo_url = serializers.SerializerMethodField()
     representative_photo_url = serializers.SerializerMethodField()
+
+    @cached_property
+    def _active_groups(self):
+        # DRF reuses one child serializer for every row on this page.
+        return set(active_partner_categories())
+
+    def get_service_categories(self, obj):
+        services = obj.service_categories
+        if not isinstance(self.parent, serializers.ListSerializer) or not isinstance(services, list):
+            return services
+        # Build 389 groups by exact label, except for the 경정비 shortcut.
+        # Only annotate otherwise ungrouped shops. Keep the first service as the booking default.
+        labels = {name for name in services if isinstance(name, str)}
+        if not labels.intersection({"타이어", "휠", "휠 복원"}) or "휠.타이어" in labels:
+            return services
+        groups = self._active_groups
+        if WHEEL_TIRE_GROUP not in groups or groups.intersection(labels):
+            return services
+        if "경정비" in groups and any("정비" in name for name in labels):
+            return services
+        return [*services, WHEEL_TIRE_GROUP]
 
     def _partner_photo_url(self, obj, kind, data, content_type, fallback):
         if data and content_type in {"image/png", "image/jpeg", "image/webp"}:

@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.utils import timezone
 from .models import PartnerStaff, WebPushSubscription
+from .web_push_keys import web_push_config
 
 logger = logging.getLogger(__name__)
 
@@ -61,13 +62,10 @@ def send_reminder_notification(reminder, trigger):
 
 
 def send_partner_web_push(booking, *, cancelled=False):
-    private_key = getattr(settings, "WEB_PUSH_VAPID_PRIVATE_KEY", "").strip()
-    subject = getattr(settings, "WEB_PUSH_VAPID_SUBJECT", "https://ilovemini.onrender.com/privacy/").strip()
-    if not private_key:
-        return 0
     staff = PartnerStaff.objects.filter(
         partner=booking.partner,
         is_active=True,
+        user__is_active=True,
         partner__is_active=True,
         can_manage_bookings=True,
     ).values_list("user_id", flat=True)
@@ -77,6 +75,11 @@ def send_partner_web_push(booking, *, cancelled=False):
     )
     if not subscriptions.exists():
         return 0
+    config, reason = web_push_config()
+    if not config:
+        logger.error("Partner web push unavailable: %s (booking_id=%s)", reason, booking.pk)
+        return 0
+    signer, subject = config
     from pywebpush import WebPushException, webpush
 
     action = "예약 취소" if cancelled else "새 예약 요청"
@@ -97,8 +100,9 @@ def send_partner_web_push(booking, *, cancelled=False):
                     "keys": {"p256dh": subscription.p256dh, "auth": subscription.auth},
                 },
                 data=payload,
-                vapid_private_key=private_key,
+                vapid_private_key=signer,
                 vapid_claims={"sub": subject},
+                timeout=5,
             )
             sent += 1
         except WebPushException as exc:
@@ -106,9 +110,11 @@ def send_partner_web_push(booking, *, cancelled=False):
             if response is not None and response.status_code in (404, 410):
                 subscription.delete()
             else:
-                logger.exception("Failed to send partner web push (booking_id=%s, subscription_id=%s)", booking.pk, subscription.pk)
-        except Exception:
-            logger.exception("Failed to send partner web push (booking_id=%s, subscription_id=%s)", booking.pk, subscription.pk)
+                logger.warning("Partner web push rejected (booking_id=%s, subscription_id=%s, status=%s)",
+                               booking.pk, subscription.pk, getattr(response, "status_code", None))
+        except Exception as exc:
+            logger.error("Partner web push failed (booking_id=%s, subscription_id=%s, error=%s)",
+                         booking.pk, subscription.pk, type(exc).__name__)
     return sent
 
 

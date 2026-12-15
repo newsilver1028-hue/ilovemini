@@ -6,6 +6,7 @@ from django.http import HttpResponse, JsonResponse
 from django.views.decorators.http import require_POST
 
 from .models import PartnerStaff, WebPushSubscription
+from .web_push_keys import web_push_config
 
 
 def _booking_staff(request):
@@ -34,6 +35,14 @@ def web_push_subscribe(request):
     parsed = urlparse(endpoint)
     if parsed.scheme != "https" or not parsed.netloc or len(endpoint) > 2048 or not p256dh or not auth:
         return JsonResponse({"error": "브라우저 알림 구독 정보가 올바르지 않습니다."}, status=400)
+    if not web_push_config()[0]:
+        return JsonResponse({"error": "서버의 PC 알림 설정을 확인해야 합니다. 운영자에게 문의해 주세요."}, status=503)
+    if data.get("check_only") is True:
+        count = WebPushSubscription.objects.filter(
+            endpoint=endpoint, user=request.user, partner_id__in=[m.partner_id for m in staff],
+            p256dh=p256dh, auth=auth,
+        ).count()
+        return JsonResponse({"ok": True, "registered": count == len(staff)})
     for membership in staff:
         WebPushSubscription.objects.update_or_create(
             partner=membership.partner,

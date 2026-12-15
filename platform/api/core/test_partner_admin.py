@@ -281,7 +281,8 @@ class PartnerPortalTests(TestCase):
         self.assertNotContains(response, "Customer:")
         self.assertNotContains(response, "naver-subject-1")
 
-    def test_authorized_partner_booking_staff_can_register_web_push(self):
+    @patch("core.partner_push_views.web_push_config", return_value=((object(), "https://example.test"), "ok"))
+    def test_authorized_partner_booking_staff_can_register_web_push(self, _config):
         client = Client()
         client.force_login(self.user)
         response = client.post(
@@ -305,8 +306,7 @@ class PartnerPortalTests(TestCase):
             p256dh="public-key",
             auth="auth-secret",
         )
-        from django.test import override_settings
-        with override_settings(WEB_PUSH_VAPID_PRIVATE_KEY="test-private-key"):
+        with patch("core.push.web_push_config", return_value=((object(), "https://example.test"), "ok")):
             with patch("pywebpush.webpush") as webpush:
                 from .push import send_booking_notification
                 sent = send_booking_notification(self.booking)

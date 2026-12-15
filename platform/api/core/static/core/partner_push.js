@@ -40,7 +40,16 @@
       const subscription = await registration.pushManager.getSubscription();
       button.textContent = subscription ? "PC 예약 알림 끄기" : "PC 예약 알림 켜기";
       if (Notification.permission === "denied") setMessage("브라우저 사이트 설정에서 알림을 허용해 주세요.", true);
-      else if (subscription) setMessage("이 PC에서 예약 알림을 받을 수 있습니다.");
+      else if (subscription) {
+        // A browser subscription can outlive its registration for this account.
+        try {
+          const result = await post(config.subscribeUrl, { ...subscription.toJSON(), check_only: true });
+          if (result.registered) setMessage("이 PC에 예약 알림이 등록되었습니다.");
+          else setMessage("이 계정의 예약 알림을 껐다가 다시 켜 주세요.", true);
+        } catch (error) {
+          setMessage(error.message || "서버 알림 등록 상태를 확인하지 못했습니다.", true);
+        }
+      }
       else setMessage("이 PC에서 예약 알림을 받으려면 켜 주세요.");
     } catch (_) {
       button.disabled = true;
@@ -50,6 +59,7 @@
 
   button.addEventListener("click", async () => {
     button.disabled = true;
+    let failure;
     try {
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
@@ -64,14 +74,20 @@
           userVisibleOnly: true,
           applicationServerKey: decodeKey(config.publicKey),
         });
-        await post(config.subscribeUrl, created.toJSON());
+        try {
+          await post(config.subscribeUrl, created.toJSON());
+        } catch (error) {
+          await created.unsubscribe().catch(() => {});
+          throw error;
+        }
         setMessage("이 PC의 예약 알림을 켰습니다.");
       }
     } catch (error) {
-      setMessage(error.message || "알림 설정에 실패했습니다.", true);
+      failure = error.message || "알림 설정에 실패했습니다.";
     } finally {
       button.disabled = false;
       await updateButton();
+      if (failure) setMessage(failure, true);
     }
   });
 

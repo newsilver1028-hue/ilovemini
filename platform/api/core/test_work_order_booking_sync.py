@@ -93,10 +93,9 @@ class WorkOrderBookingSyncTests(TestCase):
             work_order=self.order, part=part, kind="part", description="필터", quantity=1, unit_price_krw=22000,
         )
         self.data.update({
+            # Booking managers submit only the identifiers of existing, read-only lines.
             "lines-TOTAL_FORMS": 1, "lines-INITIAL_FORMS": 1,
-            "lines-0-id": line.pk, "lines-0-kind": "part", "lines-0-part": part.pk,
-            "lines-0-description": "필터", "lines-0-quantity": 1, "lines-0-unit": "개",
-            "lines-0-unit_price_krw": 22000, "lines-0-sort_order": 0,
+            "lines-0-id": line.pk, "lines-0-work_order": self.order.pk,
         })
         self.assertEqual(self.complete(0).status_code, 302)
         prepaid.refresh_from_db()

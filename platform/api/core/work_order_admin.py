@@ -40,7 +40,7 @@ class PartnerWorkOrderForm(forms.ModelForm):
     def __init__(self, *args, request=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.request = request
-        # Django removes all editable fields when viewing a completed order.
+        # Django removes all editable fields when viewing a closed order.
         if not self.fields:
             return
         if request and is_system_admin(request):
@@ -204,7 +204,7 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return self.has_view_permission(request, obj) and (
-            obj is None or obj.status != PartnerWorkOrder.Status.COMPLETED
+            obj is None or obj.status not in (PartnerWorkOrder.Status.COMPLETED, PartnerWorkOrder.Status.CANCELLED)
         )
 
     def has_delete_permission(self, request, obj=None):
@@ -407,7 +407,19 @@ class PartnerWorkOrderLineForm(forms.ModelForm):
     def __init__(self, *args, request=None, parent=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.request, self.parent = request, parent
-        partner_id = getattr(parent, "partner_id", None) or (request.POST.get("partner") if request and request.method == "POST" else None)
+        partner_id = getattr(parent, "partner_id", None)
+        if not partner_id and request:
+            # On a new order Django builds the inline before validating the
+            # parent. Never expose another shop's catalogue on a rejected POST.
+            allowed = staff_partners(request, booking=True)
+            if request.method == "POST":
+                selected = request.POST.get("partner")
+                partner_id = next((pk for pk in allowed if str(pk) == selected), None)
+            else:
+                choices = list(allowed[:2])
+                if len(choices) == 1:
+                    partner_id = choices[0]
+        self.partner_id = partner_id
         self.fields["part"].queryset = PartnerPart.objects.filter(partner_id=partner_id, is_active=True) if partner_id else PartnerPart.objects.none()
         self.fields["preset"].queryset = PartnerServicePreset.objects.filter(partner_id=partner_id, is_active=True) if partner_id else PartnerServicePreset.objects.none()
         if self.is_bound:
@@ -430,7 +442,7 @@ class PartnerWorkOrderLineForm(forms.ModelForm):
         data = super().clean()
         part = data.get("part")
         preset = data.get("preset")
-        partner_id = getattr(self.parent, "partner_id", None) or (self.request.POST.get("partner") if self.request and self.request.method == "POST" else None)
+        partner_id = self.partner_id
         if preset and str(preset.partner_id) != str(partner_id):
             self.add_error("preset", "다른 업체의 정비 항목은 선택할 수 없습니다.")
         elif preset:
@@ -474,12 +486,51 @@ class PartnerWorkOrderLineInline(admin.TabularInline):
     fields = ("preset", "kind", "part", "description", "quantity", "unit", "unit_price_krw", "sort_order")
     ordering = ("sort_order", "pk")
 
+    # The inline's obj is the parent work order. Its booking managers may
+    # view and append lines. Revising an existing line still needs change.
+    def has_view_permission(self, request, obj=None):
+        return self.admin_site.get_model_admin(self.parent_model).has_view_permission(request, obj)
+
+    def has_add_permission(self, request, obj=None):
+        parent = self.admin_site.get_model_admin(self.parent_model)
+        return parent.has_add_permission(request) if obj is None else parent.has_change_permission(request, obj)
+
+    def has_change_permission(self, request, obj=None):
+        return super().has_change_permission(request, obj) and self.has_add_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return super().has_delete_permission(request, obj) and self.has_change_permission(request, obj)
+
+    def get_extra(self, request, obj=None, **kwargs):
+        return self.extra if self.has_add_permission(request, obj) else 0
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(
+            work_order__partner_id__in=staff_partners(request, booking=True)
+        )
+
     def get_formset(self, request, obj=None, **kwargs):
+        can_change = self.has_change_permission(request, obj)
         base = super().get_formset(request, obj, **kwargs)
         class RequestFormSet(base):
             def __init__(self, *args, **form_kwargs):
                 form_kwargs["form_kwargs"] = {"request": request, "parent": obj}
                 super().__init__(*args, **form_kwargs)
+
+            def clean(self):
+                super().clean()
+                # Django otherwise skips an unrecognized row id or a forbidden
+                # delete while the parent still reports a successful save.
+                for form in self.forms:
+                    if not self.can_delete and self.data.get(form.add_prefix("DELETE")):
+                        raise forms.ValidationError("정비 항목을 삭제할 권한이 없습니다.")
+                    line_id = self.data.get(form.add_prefix("id"))
+                    if line_id and line_id != str(form.instance.pk):
+                        raise forms.ValidationError("이 작업지시의 정비 항목을 다시 확인해 주세요.")
+                    if not can_change and form.instance.pk and any(
+                        form.add_prefix(name) in self.data for name in form.changed_data
+                    ):
+                        raise forms.ValidationError("기존 정비 항목을 수정할 권한이 없습니다.")
         return RequestFormSet
 
 
