@@ -1,5 +1,4 @@
 import logging
-import os
 import re
 import secrets
 import hmac
@@ -601,13 +600,12 @@ class AccountDeletionView(APIView):
             logging.getLogger(__name__).error(
                 "Account deletion failed: %s", type(exc).__name__,
             )
-            phone = os.getenv("PRIVACY_CONTACT_PHONE", "0507-1416-5035")
             return Response(
                 {
                     "detail": (
                         "계정 삭제를 마치지 못했어요. 계정은 삭제되지 않았습니다. "
-                        "잠시 후 다시 시도해 주세요. 계속되면 아이러브미니 개인정보 담당자"
-                        f"({phone})로 연락해 주세요."
+                        "잠시 후 다시 시도해 주세요. 그래도 안 되면 아이러브미니 네이버 카페에 "
+                        "글을 남겨 문의해 주세요. https://cafe.naver.com/minilover"
                     ),
                 },
                 status=503,
