@@ -1724,6 +1724,7 @@ class OilOrderAdmin(admin.ModelAdmin):
         return request.user.is_superuser
 
 from .models import DoctorReview
+from . import repair_case_admin  # noqa: F401
 
 class DoctorQueueFilter(admin.SimpleListFilter):
     title = '접수 상태'

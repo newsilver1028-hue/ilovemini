@@ -127,3 +127,17 @@ def effective_manufacturer(manufacturer, model_name):
     if brand and brand != "MINI":
         return brand
     return manufacturer_from_model(model_name)
+
+
+def catalog_model(brand, name):
+    """Return a picker label only. Never echo a plate, VIN or arbitrary free text."""
+    text = name.strip().casefold()
+    labels = vehicle_catalog.get(brand, ())
+    if brand == "MINI":
+        labels = (*labels, "쿠퍼", "3도어", "5도어")
+    for model in labels:
+        if text.endswith(model.casefold()):
+            prefix = text[:-len(model)].strip()
+            if not prefix or canonical_manufacturer(prefix) == brand:
+                return model
+    return ""

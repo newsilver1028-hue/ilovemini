@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 import uuid
 
@@ -1284,6 +1284,7 @@ class AppRuntimeSettings(models.Model):
 
 class DoctorPost(models.Model):
     article_id = models.PositiveBigIntegerField(primary_key=True)
+    rights_ref = models.CharField(max_length=64, blank=True)
     title = models.CharField(max_length=240)
     body = models.TextField()
     resolution = models.TextField(blank=True)
@@ -1300,6 +1301,17 @@ class DoctorComment(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["post", "comment_id"], name="doctor_comment_key")]
+
+
+class DoctorCase(models.Model):
+    """Reviewed summaries only. Archiving never grants either AI permission."""
+    post = models.OneToOneField(DoctorPost, primary_key=True, on_delete=models.CASCADE)
+    source_comment_id = models.PositiveBigIntegerField(null=True)
+    vehicle_code = models.CharField(max_length=3, db_index=True)
+    question = models.CharField(max_length=120)
+    outcome = models.CharField(max_length=180)
+    allow_ai = models.BooleanField(default=False)
+    allow_training = models.BooleanField(default=False)
 
 
 class DoctorTerm(models.Model):
@@ -1448,6 +1460,82 @@ class DoctorReview(models.Model):
 
     def __str__(self):
         return self.question[:55] or '답변 평가'
+
+class RepairCase(models.Model):
+    """Private review queue. Only an approved, separately written summary is searchable."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "검토 대기"
+        APPROVED = "approved", "승인"
+        WITHDRAWN = "withdrawn", "철회"
+
+    work_order = models.OneToOneField(PartnerWorkOrder, null=True, blank=True,
+        on_delete=models.CASCADE, verbose_name="정비 완료 기록")
+    report = models.OneToOneField(DoctorReview, null=True, blank=True,
+        on_delete=models.CASCADE, verbose_name="회원 공유 질문")
+    status = models.CharField("검토 상태", max_length=12, choices=Status.choices, default=Status.PENDING)
+    manufacturer = models.CharField("제조사", max_length=80, blank=True)
+    model_name = models.CharField("차종", max_length=80, blank=True)
+    vehicle_code = models.CharField("MINI 차대 코드", max_length=3, blank=True)
+    model_year = models.PositiveSmallIntegerField("연식", blank=True, null=True,
+        validators=[MinValueValidator(1900), MaxValueValidator(2100)])
+    question = models.CharField("증상 요약", max_length=120, blank=True)
+    outcome = models.CharField("확인한 조치와 결과", max_length=180, blank=True)
+    resolved = models.BooleanField("실제 증상 해결을 확인함", default=False)
+    rights_ref = models.CharField("이용 허락 증빙 번호", max_length=64, blank=True)
+    allow_ai = models.BooleanField("AI 답변 참고 허용", default=False)
+    allow_training = models.BooleanField("학습 자료 내보내기 허용", default=False)
+    source_stamp = models.CharField(max_length=64, blank=True, editable=False)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, editable=False, verbose_name="검토자")
+    reviewed_at = models.DateTimeField("검토일", null=True, blank=True, editable=False)
+    created_at = models.DateTimeField("접수일", auto_now_add=True)
+    updated_at = models.DateTimeField("수정일", auto_now=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = "미니박사 정비 사례"
+        ordering = ["-created_at", "-pk"]
+        constraints = [
+            models.CheckConstraint(condition=(
+                models.Q(work_order__isnull=False, report__isnull=True)
+                | models.Q(work_order__isnull=True, report__isnull=False)
+            ), name="repair_case_one_origin"),
+        ]
+        indexes = [
+            models.Index(fields=["status", "manufacturer", "model_name"], name="repair_make_model_idx"),
+            models.Index(fields=["status", "vehicle_code"], name="repair_chassis_idx"),
+        ]
+
+    def __str__(self):
+        return f"정비 사례 #{self.pk}"
+
+    def clean(self):
+        from .repair_knowledge import validate_case
+        validate_case(self)
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        from .repair_knowledge import prepare_save, rebuild_terms
+        prepare_save(self)
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {
+                "source_stamp", "updated_at", "reviewed_by", "reviewed_at",
+                "allow_ai", "allow_training", "resolved",
+            }
+            if self.status == self.Status.WITHDRAWN:
+                kwargs["update_fields"].update(("question", "outcome", "rights_ref"))
+        super().save(*args, **kwargs)
+        rebuild_terms(self)
+
+
+class RepairCaseTerm(models.Model):
+    case = models.ForeignKey(RepairCase, on_delete=models.CASCADE, related_name="terms")
+    term = models.CharField(max_length=32, db_index=True)
+    weight = models.PositiveSmallIntegerField(default=8)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["case", "term"], name="repair_case_term_unique")]
+
 
 class CafeQuestion(models.Model):
     key = models.UUIDField(primary_key=True)

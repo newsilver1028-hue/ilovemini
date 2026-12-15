@@ -34,9 +34,9 @@ def terms(text):
     return result
 
 
-def index_post(post):
+def index_post(post, case_question=""):
     weights = {}
-    for text, weight in [(post.body, 2), (post.title, 5)]:
+    for text, weight in [(post.body, 2), (post.title, 5), (case_question, 8)]:
         for term in terms(text):
             weights[term] = weight
     post.terms.all().delete()

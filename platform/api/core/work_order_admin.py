@@ -314,6 +314,9 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
             PartnerWorkOrder.objects.filter(pk=order.pk).update(status=old_status, completed_at=None)
             order.status = old_status
             order.completed_at = None
+            # The bulk rollback bypasses post_save. Remove any provisional review.
+            from .repair_knowledge import sync_source
+            sync_source(order)
             detail_parts = insufficient + unlinked_parts
             if missing:
                 detail_parts.append("비활성화되었거나 다른 업체에 속한 재고 부품")

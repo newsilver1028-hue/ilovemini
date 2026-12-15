@@ -8,3 +8,4 @@ class CoreConfig(AppConfig):
         from . import phase_one_notifications  # noqa: F401
         from . import app_sync  # noqa: F401
         from . import booking_defaults  # noqa: F401
+        from . import repair_knowledge  # noqa: F401

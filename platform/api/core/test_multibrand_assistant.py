@@ -8,7 +8,7 @@ from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from .assistant import safe_car
@@ -47,6 +47,7 @@ class VehicleMigrationTests(TestCase):
         self.assertEqual(safe_car(Vehicle(manufacturer="MINI", model_name="아무 차종")), "")
 
 
+@override_settings(MINI_DOCTOR_CASES_ENABLED=True)
 class MultiBrandAssistantTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -70,13 +71,15 @@ class MultiBrandAssistantTests(TestCase):
     @patch("core.assistant.settle")
     @patch("core.assistant.reserve", return_value=(object(), None))
     @patch("core.assistant.enabled", return_value=True)
-    def test_prompt_and_context_exclude_other_car(self, enabled, reserve, settle, complete):
+    @patch("core.assistant.matching_cases", return_value=[])
+    def test_prompt_and_context_exclude_other_car(self, cases, enabled, reserve, settle, complete):
         reply = self.ask("루프랙 고정 방법이 궁금해요", consent=True)
         self.assertEqual(reply.json()["kind"], "ai")
         messages = complete.call_args.args[0]
         self.assertEqual(json.loads(messages[1]["content"])["vehicle"], "기아 카니발 2022년형")
         for word in ("4567", "가족차", "F56", "쿠퍼"):
             self.assertNotIn(word, str(messages))
+        cases.assert_called_once_with("루프랙 고정 방법이 궁금해요", "기아 카니발 2022년형")
         changed = self.ask("이어갈게요", vehicle_id=self.mini.pk, context=reply.json()["context"])
         self.assertEqual(changed.status_code, 409)
         complete.assert_called_once()

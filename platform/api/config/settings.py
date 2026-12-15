@@ -13,6 +13,9 @@ POPBILL_IP_RESTRICT = os.getenv("POPBILL_IP_RESTRICT", "false").strip().lower() 
 # Fail closed when deployment configuration omits DJANGO_DEBUG. Local Docker
 # Compose files explicitly set DJANGO_DEBUG=1 for development.
 DEBUG = os.getenv("DJANGO_DEBUG", "0") == "1"
+ALLOW_DOCTOR_TEST_IMPORT = DEBUG and os.getenv("ALLOW_DOCTOR_TEST_IMPORT") == "1"
+MINI_DOCTOR_REVIEWED_IMPORT = os.getenv("MINI_DOCTOR_REVIEWED_IMPORT") == "1"
+MINI_DOCTOR_CASES_ENABLED = os.getenv("MINI_DOCTOR_CASES_ENABLED") == "1"
 ALLOWED_HOSTS = [host for host in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,0.0.0.0").split(",") if host]
 ADMIN_CUSTOM_DOMAIN = "admin.ilovemini.co.kr"
 if ADMIN_CUSTOM_DOMAIN not in ALLOWED_HOSTS:
