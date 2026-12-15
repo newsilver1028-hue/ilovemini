@@ -346,15 +346,16 @@ class AssistantView(APIView):
         if not reply or initial_quote:
             available = not d["guide_only"] and enabled(user)
             # Older clients can approve only this turn. Never save that choice.
-            status = consent_status(user) if available and not d.get("consent") else None
-            if not available:
+            approved = d.get("consent")
+            if available and approved is None:
+                approved = consent_status(user)["accepted"]
+            if not available or not approved:
                 # A quote remains useful without the optional AI explanation.
                 reply = quote or result(
                     "offline",
-                    "지금은 AI 상담을 이용할 수 없어요. 차량과 증상을 구체적으로 적어 주시면 기본 가이드에서 다시 찾아볼게요.",
+                    "AI 상담이 꺼져 있어요. MY에서 켤 수 있어요."
+                    if available else "지금은 AI 상담을 이용할 수 없어요.",
                 )
-            elif status is not None and not d.get("consent", status["accepted"]):
-                reply = {**result("consent", status["answer"]), **status}
             else:
                 payload = prompt(q, history, car, quote)
                 if not payload:
@@ -372,8 +373,6 @@ class AssistantView(APIView):
                 else:
                     charged = True
                     reply = generate(payload, call)
-        if quote and reply["kind"] == "consent":
-            reply["preview"] = quote["answer"]
         if quote and reply["kind"] == "ai":
             text = reply["answer"]
             if not re.search(r"\d|만원|원대|달러|원부터|원정도|천원", text):
@@ -392,7 +391,6 @@ class AssistantView(APIView):
             "limit",
             "busy",
             "duplicate",
-            "consent",
             "unavailable",
             "offline",
         ):

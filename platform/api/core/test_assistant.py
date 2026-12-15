@@ -69,7 +69,18 @@ class AssistantTest(TestCase):
         body = {"request_id": str(uuid4()), "question": q, "consent": True, **extra}
         if body["consent"] is None:  # Omitted on normal turns in the current app.
             del body["consent"]
-        return self.api.post(URL, body, format="json")
+        response = self.api.post(URL, body, format="json")
+        if response.status_code == 200:
+            turn = response.json()
+            self.assertNotEqual(turn["kind"], "consent")
+            for key in ("accepted", "consent_details", "consent_version", "preview"):
+                self.assertNotIn(key, turn)
+        return response
+
+    def assert_ai_off(self, turn):
+        self.assertEqual(turn["kind"], "offline")
+        self.assertEqual(turn["answer"], "AI 상담이 꺼져 있어요. MY에서 켤 수 있어요.")
+        self.assertFalse(turn["charged"])
 
     def test_optional_consent_across_devices_and_withdrawal(self):
         url = URL.replace("turn", "consent")
@@ -89,7 +100,7 @@ class AssistantTest(TestCase):
         for invalid in ({"accepted": "true"}, {}, {"accepted": 1}):
             self.assertEqual(self.api.put(url, invalid, format="json").status_code, 400)
         self.assertEqual(self.api.put(url, {"accepted": True}, format="json").status_code, 409)
-        self.assertEqual(self.ask(consent=None).json()["kind"], "consent")
+        self.assert_ai_off(self.ask(consent=None).json())
         self.assertFalse(AssistantCall.objects.exists())
         self.remote.assert_not_called()
         self.assertTrue(self.api.put(url, body, format="json").json()["accepted"])
@@ -106,7 +117,7 @@ class AssistantTest(TestCase):
             self.assertEqual(device.put(url, body, format="json").status_code, 409)
             self.assertFalse(device.put(url, {"accepted": False}, format="json").json()["accepted"])
         self.assertFalse(self.api.get(url).json()["accepted"])
-        self.assertEqual(self.ask(consent=None).json()["kind"], "consent")
+        self.assert_ai_off(self.ask(consent=None).json())
         self.assertEqual(self.remote.call_count, 2)
         record.refresh_from_db()
         self.assertIsNone(record.ai_notice_version)
@@ -117,18 +128,16 @@ class AssistantTest(TestCase):
         record = MemberConsent.objects.create(
             user=self.user, terms_accepted_at=now, privacy_accepted_at=now
         )
-        notice = self.ask(consent=None).json()
-        self.assertEqual(notice["kind"], "consent")
+        notice = self.api.get(URL.replace("turn", "consent")).json()
         self.assertFalse(notice["accepted"])
-        self.assertFalse(notice["charged"])
         self.assertEqual(notice["consent_version"], consent_notice()["consent_version"])
         self.assertIn("국외 이전", notice["answer"])
-        self.assertTrue(notice["consent_details"])
+        self.assertIn("OpenAI", notice["consent_details"])
         self.assertEqual(self.ask(consent=True).json()["kind"], "ai")
         record.refresh_from_db()
         self.assertIsNone(record.ai_accepted_at)
         self.assertIsNone(record.ai_notice_version)
-        self.assertEqual(self.ask(consent=None).json()["kind"], "consent")
+        self.assert_ai_off(self.ask(consent=None).json())
         self.remote.assert_called_once()
 
     def test_member_consent_respects_explicit_refusal_and_changed_route(self):
@@ -139,17 +148,19 @@ class AssistantTest(TestCase):
             ai_accepted_at=now, ai_notice_version=version,
         )
         self.assertEqual(self.ask(consent=None).json()["kind"], "ai")
-        self.assertEqual(self.ask(consent=False).json()["kind"], "consent")
+        self.assert_ai_off(self.ask(consent=False).json())
         with patch.dict("os.environ", OPENAI_BASE_URL="https://new.example.test/v1"):
-            notice = self.ask("타이어 교체 비용", consent=None).json()
-        self.assertEqual(notice["kind"], "consent")
+            notice = self.api.get(URL.replace("turn", "consent")).json()
+            self.assert_ai_off(self.ask(consent=None).json())
+            quote = self.ask("타이어 교체 비용", consent=None).json()
         self.assertNotEqual(notice["consent_version"], version)
         self.assertFalse(notice["accepted"])
-        self.assertTrue(notice["preview"])
-        self.assertFalse(notice["charged"])
+        self.assertEqual(quote["kind"], "quote")
+        self.assertFalse(quote["charged"])
+        self.assertFalse(quote.get("ai_used"))
         with patch.dict("os.environ", MINI_ASSISTANT_PUBLIC="1"):
             self.api.force_authenticate(self.other)
-            self.assertEqual(self.ask(consent=None).json()["kind"], "consent")
+            self.assert_ai_off(self.ask(consent=None).json())
         self.assertEqual(AssistantCall.objects.count(), 1)
         self.remote.assert_called_once()
 
@@ -246,7 +257,7 @@ class AssistantTest(TestCase):
         self.remote.assert_not_called()
 
     def test_no_key_no_consent(self):
-        self.assertEqual(self.ask(consent=False).json()["kind"], "consent")
+        self.assert_ai_off(self.ask(consent=False).json())
         with patch.dict("os.environ", NO_PROVIDER_KEYS):
             self.assertEqual(self.ask().json()["kind"], "offline")
         self.api.force_authenticate(self.other)
@@ -487,8 +498,13 @@ class AssistantTest(TestCase):
                 ).json()
 
             q = "타이어 교체 비용 얼마야?"
-            confirm = turn(q)
-            self.assertEqual(confirm["kind"], "consent")
+            free_quote = turn(q)
+            self.assertEqual(free_quote["kind"], "quote")
+            self.assertIn("17인치", free_quote["choices"])
+            self.assertFalse(free_quote["charged"])
+            self.assertIn("런플랫", turn("17인치", free_quote["context"])["choices"])
+            self.assertEqual(turn("최근 정비 기록")["kind"], "ledger")
+            self.assertEqual(turn("와이퍼 규격")["kind"], "guide")
             self.remote.assert_not_called()
             first = turn(q, consent=True)
             self.assertTrue(first["charged"] and first["ai_used"])
