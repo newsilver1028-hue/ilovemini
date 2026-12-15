@@ -1,18 +1,23 @@
 {% if visible %}
+{% load partner_format %}
 <section class="module" style="padding:20px;border-radius:12px;margin:20px 0">
 <h2>{{ today|date:"Y년 n월 j일" }} 운영 요약</h2>
 <p>{% for label,count in statuses %}{{ label }} <strong>{{ count }}건</strong>　{% endfor %}</p>
-<p>인증 정비 실결제액 <strong>{{ paid }}원</strong> · 포인트 증가 {{ earned }}P · 차감 {{ spent }}P</p>
+<p>인증 정비 실결제액 <strong>{{ paid|comma }}원</strong> · 포인트 증가 {{ earned|comma }}P · 차감 {{ spent|comma }}P</p>
 <p><a href="{% url 'admin:core_partnerbooking_changelist' %}">예약 상세 보기</a> · <a href="{% url 'admin:core_pointtransaction_changelist' %}">포인트 거래 보기</a></p>
 <h3>확인할 업무</h3>
+<p><a href="{% url 'admin:core_partneraccessrequest_changelist' %}?status__exact=pending">업체 권한 승인 대기 {{ pending_access }}건</a> · <a href="{% url 'admin:core_partnerbooking_changelist' %}?attention=inactive">비활성 업체의 대기·확정 예약 {{ inactive_bookings }}건</a></p>
 <p><a href="{% url 'admin:core_partnerbooking_changelist' %}?attention=overdue">24시간 이상 미응답 예약 {{ overdue }}건</a> · <a href="{% url 'admin:core_partnerbooking_changelist' %}?attention=past">예약 시간이 지난 확정 건 {{ unrecorded }}건</a></p>
 <p style="color:var(--body-quiet-color)">결제액은 업체가 등록한 인증 정비 기준입니다. 포인트는 환급·조정을 포함한 전체 증가/차감입니다.</p>
-{% load partner_format %}
 {% url 'admin:core_partner_changelist' as shops %}
 {% url 'admin:core_oilorder_changelist' as orders %}
 <h3>활성 업체 · 최근 30일</h3>
 <p><a href="{{ shops }}?segment=busy">신규 예약·접수 있음 {{ busy }}곳</a>　<a href="{{ shops }}?segment=quiet">신규 예약·접수 없음 {{ quiet }}곳</a>　<a href="{{ shops }}?segment=no_rate">현재 승인된 오일 상품 없음 {{ no_rate }}곳</a></p>
+<h3>업체 정보 점검</h3>
+<p><a href="{{ shops }}?segment=profile">주소·전화·영업시간 안내 누락 {{ profile }}곳</a> · <a href="{{ shops }}?segment=default_hours">주 7일 기본 예약 시간 {{ default_hours }}곳</a></p>
+<p>앱에 표시할 영업시간과 실제 예약 설정은 별개입니다. 매일 09:00~18:00, 30분 간격인 업체는 휴무일을 확인하세요.</p>
 <h3>선결제 주문 · 전체 기간</h3>
+{% if broken %}<p role="alert"><a href="{{ orders }}?status__exact=broken">결제 완료 · 예약·정산 연결 확인 필요 {{ broken }}건</a></p>{% endif %}
 <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:10px">
 <a style="padding:14px;background:var(--darkened-bg)" href="{{ orders }}?booking__prepaid_settlement__state__exact=open">작업 대기 {{ pending_count }}건<br><strong>{{ expected|comma }}원</strong></a>
 <a style="padding:14px;background:var(--darkened-bg)" href="{{ orders }}?booking__prepaid_settlement__state__exact=due">업체 입금 확인 대기 {{ due_count }}건<br><strong>{{ due|comma }}원</strong></a>

@@ -19,13 +19,17 @@
 <nav><a href="?" {% if not state %}aria-current="page"{% endif %}>전체</a>{% for key,label in states %}<a href="?state={{ key }}" {% if state == key %}aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 {% for row in page %}
 <article class="ledger">
-<div><small>{{ row.partner }} · {{ row.created_at|date:"Y.m.d" }}</small>{% if row.booking %}<a href="{% url 'partner_admin:core_partnerbooking_change' row.booking_id %}">{{ row.booking.scheduled_at|date:"Y.m.d H:i" }} · {{ row.booking.vehicle.plate_number }} · {{ row.booking.service_type }}</a>{% endif %}<small>{{ row.reference }}</small><b>{{ row.get_state_display }}</b>
+<div><small>{{ row.partner }} · {{ row.created_at|date:"Y.m.d" }}</small>{% if row.booking and not row.invalid_booking_link %}<a href="{% url 'partner_admin:core_partnerbooking_change' row.booking_id %}">{{ row.booking.scheduled_at|date:"Y.m.d H:i" }} · {{ row.booking.vehicle.plate_number }} · {{ row.booking.service_type }}</a>{% endif %}<small>{{ row.reference }}</small><b>{{ row.get_state_display }}</b>
 {% if row.completed_at %}<small>작업 완료 {{ row.completed_at|date:"Y.m.d H:i" }}</small>{% endif %}
 {% if row.received_at %}<small>입금 확인 {{ row.received_at|date:"Y.m.d H:i" }}</small>{% endif %}</div>
 <div><strong>{{ row.total|comma }}원</strong><small>공임 {{ row.labor|comma }}원 + 필터 {{ row.filters|comma }}원</small></div>
+{% if row.invalid_booking_link %}
+<p class="errornote">예약 연결을 확인할 수 없습니다. 본사에 주문번호를 알려 주세요.</p>
+{% else %}
 <form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ row.pk }}">
 {% if row.state == 'open' %}{% if not row.booking_id %}<button class="cancel" name="action" value="void">기록 취소</button>{% endif %} <button name="action" value="due">교환 완료</button>
 {% elif row.state == 'due' %}<label><input type="checkbox" name="verified" required> 실제 입금액 일치</label><button name="action" value="received">입금 확인 저장</button>{% endif %}</form>
+{% endif %}
 </article>
 {% empty %}<p>해당 주문이 없습니다.</p>{% endfor %}
 {% if page.has_previous %}<a href="?state={{ state }}&page={{ page.previous_page_number }}">이전</a>{% endif %}

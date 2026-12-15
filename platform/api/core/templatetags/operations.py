@@ -1,11 +1,11 @@
 from datetime import timedelta
 from django import template
-from django.db.models import Sum
+from django.db.models import Count, F, Q, Sum
 from django.utils import timezone
 from core.models import PartnerBooking, LedgerEntry, PointTransaction
 
-from core.models import OilOrder, Partner, PartnerPackageSettlement
-from core.operations_metrics import balances, shop_segment
+from core.models import OilOrder, Partner, PartnerAccessRequest, PartnerPackageSettlement
+from core.operations_metrics import balances, shop_segment, broken_orders
 
 register = template.Library()
 
@@ -19,15 +19,25 @@ def operations_summary(context):
     points = PointTransaction.objects.filter(created_at__date=today)
     shops = Partner.objects.all()
     now = timezone.now()
+    status_counts = dict(bookings.order_by().values_list("status").annotate(total=Count("pk")))
+    point_totals = points.aggregate(
+        earned=Sum("points_delta", filter=Q(points_delta__gt=0), default=0),
+        spent=Sum("points_delta", filter=Q(points_delta__lt=0), default=0),
+    )
     return {
-        **{key: shop_segment(shops,key,now).count() for key in ("busy","quiet","no_rate")},
-        **balances(PartnerPackageSettlement.objects.filter(booking__oil_order__isnull=False)),
+        "pending_access": PartnerAccessRequest.objects.filter(status="pending").count(),
+        "inactive_bookings": PartnerBooking.objects.filter(
+            partner__is_active=False, status__in=("requested", "confirmed")).count(),
+        "broken": broken_orders(OilOrder.objects.all()).count(),
+        **{key: shop_segment(shops,key,now).count() for key in ("busy","quiet","no_rate","profile","default_hours")},
+        **balances(PartnerPackageSettlement.objects.filter(
+            booking__oil_order__partner_id=F("partner_id"), booking__oil_order__reference=F("reference"))),
         "review": OilOrder.objects.filter(status="review").count(),
         'visible': True, 'today': today,
-        'statuses': [(label, bookings.filter(status=value).count()) for value, label in PartnerBooking.Status.choices],
+        'statuses': [(label, status_counts.get(value, 0)) for value, label in PartnerBooking.Status.choices],
         'paid': records.aggregate(total=Sum('amount_krw'))['total'] or 0,
-        'earned': points.filter(points_delta__gt=0).aggregate(total=Sum('points_delta'))['total'] or 0,
-        'spent': abs(points.filter(points_delta__lt=0).aggregate(total=Sum('points_delta'))['total'] or 0),
+        'earned': point_totals["earned"],
+        'spent': abs(point_totals["spent"]),
         'overdue': PartnerBooking.objects.filter(status='requested', requested_at__lt=timezone.now()-timedelta(hours=24)).count(),
         'unrecorded': PartnerBooking.objects.filter(status='confirmed', scheduled_at__lt=timezone.now()).count(),
     }

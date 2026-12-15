@@ -4,7 +4,7 @@
     <div>
       <p class="partner-calendar-eyebrow">날짜별 조회</p>
       <h2>{{ calendar_month|date:"Y년 n월" }}</h2>
-      <p class="partner-calendar-description">날짜를 누르면 해당 날짜의 기록을 확인할 수 있습니다.</p>
+      <p class="partner-calendar-description">{% if calendar_has_records %}날짜를 누르면 해당 날짜의 기록을 확인할 수 있습니다.{% else %}{{ calendar_month|date:"n월" }} 달력에 표시할 기록이 없습니다.{% endif %}</p>
     </div>
     <nav class="partner-calendar-nav" aria-label="월 이동">
       <a href="{{ calendar_prev_url }}" aria-label="이전 달">‹</a>

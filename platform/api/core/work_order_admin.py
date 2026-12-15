@@ -14,6 +14,17 @@ from .models import PartnerBooking, PartnerStaff, PartnerWorkOrder, Partner, Par
 from .partner_admin import is_system_admin, staff_partners
 
 
+def _lock_completion_booking(booking_id, partner_id):
+    booking = PartnerBooking.objects.select_for_update().get(pk=booking_id, partner_id=partner_id)
+    if booking.status not in (PartnerBooking.Status.CONFIRMED, PartnerBooking.Status.COMPLETED):
+        raise forms.ValidationError("확정 또는 완료된 예약만 정비 완료 처리할 수 있습니다. 예약 상태를 확인해 주세요.")
+    previous = booking.status
+    booking.status = PartnerBooking.Status.COMPLETED
+    booking.check_prepaid_completion()
+    booking.status = previous
+    return booking
+
+
 class PartnerWorkOrderForm(forms.ModelForm):
     class Meta:
         model = PartnerWorkOrder
@@ -64,12 +75,11 @@ class PartnerWorkOrderForm(forms.ModelForm):
                 raise forms.ValidationError("이 작업지시가 다른 화면에서 변경되었습니다. 새로고침 후 변경 내용을 확인하고 다시 저장해 주세요.")
         booking = data.get("booking")
         partner = data.get("partner") or getattr(self.instance, "partner", None)
-        if booking and data.get("status") == PartnerWorkOrder.Status.COMPLETED:
-            locked = PartnerBooking.objects.select_for_update().get(pk=booking.pk)
-            locked.status = "completed"
-            locked.check_prepaid_completion()
         if booking and partner and booking.partner_id != partner.pk:
             self.add_error("booking", "선택한 예약과 협력업체가 일치하지 않습니다.")
+        elif booking and partner and data.get("status") == PartnerWorkOrder.Status.COMPLETED:
+            # The admin POST transaction holds this row through inline stock checks.
+            data["booking"] = _lock_completion_booking(booking.pk, partner.pk)
         customer, partner_vehicle = data.get("customer"), data.get("partner_vehicle")
         if customer and partner and customer.partner_id != partner.pk:
             self.add_error("customer", "고객 대장과 협력업체가 일치하지 않습니다.")
@@ -274,6 +284,11 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
         if order.status != PartnerWorkOrder.Status.COMPLETED or was_completed:
             return
 
+        booking = None
+        if order.booking_id:
+            booking = _lock_completion_booking(order.booking_id, order.partner_id)
+            order.booking = booking
+
         required = {}
         unlinked_parts = []
         for line in lines:
@@ -326,6 +341,12 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
             )
 
         self.create_completion_record(request, order, lines)
+        if booking and booking.status == PartnerBooking.Status.CONFIRMED:
+            # Saving the booking also advances an open prepaid settlement to due.
+            booking.status = PartnerBooking.Status.COMPLETED
+            booking.save(update_fields=["status", "updated_at"])
+            from .push import send_booking_status_notification
+            transaction.on_commit(lambda: send_booking_status_notification(booking), robust=True)
 
     def create_completion_record(self, request, order, lines):
         if not order.vehicle_id or not order.booking_id:
