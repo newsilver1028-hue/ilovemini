@@ -7,6 +7,8 @@
 {% block search %}
   {% url 'partner_admin:core_partnerworkorder_changelist' as orders_url %}
   <nav class="desk-tabs" aria-label="작업지시 빠른 조회">
+    <a href="{% url 'partner_admin:workshop-board' %}">작업 현황판</a>
+    <a href="{% url 'partner_admin:workshop-receivables' %}">완료 건 수납</a>
     <a href="{{ orders_url }}">전체 작업</a>
     <a href="{{ orders_url }}?flow=active"{% if request.GET.flow == 'active' %} aria-current="page"{% endif %}>진행 중</a>
     <a href="{{ orders_url }}?status__exact=waiting_approval">승인 대기</a>

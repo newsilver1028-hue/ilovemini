@@ -18,6 +18,7 @@ from .models import LedgerEntry, VehicleOwnership
 from .member_display import member_nickname
 from .models import PartnerBooking, PartnerStaff, PartnerWorkOrder, Partner, PartnerCustomer, PartnerVehicle, PartnerPart, PartnerWorkOrderLine, PartnerStockMovement, PartnerPayment, PartnerServicePreset, PartnerWorkResource, PartnerQuoteShare
 from .partner_admin import is_system_admin, staff_partners
+from .workshop_storage import allocated_quantities
 
 
 def _lock_completion_booking(booking_id, partner_id):
@@ -70,6 +71,11 @@ class PartnerWorkOrderForm(forms.ModelForm):
         if self.instance.pk:
             self.fields["partner"].disabled = True
             self.fields["booking"].disabled = True
+            # Preserve an assignment on partial submissions. An explicit blank
+            # in the full edit form still clears the corresponding field.
+            for name in ("assigned_resource", "technician_name"):
+                if self.is_bound and self.add_prefix(name) not in self.data:
+                    self.fields[name].disabled = True
 
     def clean(self):
         data = super().clean()
@@ -89,6 +95,18 @@ class PartnerWorkOrderForm(forms.ModelForm):
         elif booking and partner and data.get("status") == PartnerWorkOrder.Status.COMPLETED:
             # The admin POST transaction holds this row through inline stock checks.
             data["booking"] = _lock_completion_booking(booking.pk, partner.pk)
+        elif booking and partner and self.request and self.request.method == "POST":
+            # The booking can be cancelled in the app without changing the
+            # order version. Keep notes and explicit cancellation available.
+            current_status = PartnerBooking.objects.select_for_update().filter(
+                pk=booking.pk, partner=partner,
+            ).values_list("status", flat=True).first()
+            assignment_changed = bool({"technician_name", "assigned_resource"} & set(self.changed_data))
+            advancing = "status" in self.changed_data and data.get("status") != PartnerWorkOrder.Status.CANCELLED
+            if current_status == PartnerBooking.Status.CANCELLED and (
+                not self.instance.pk or assignment_changed or advancing
+            ):
+                self.add_error("booking", "연결된 예약이 취소되었습니다. 작업 배정 또는 진행 상태를 확인해 주세요.")
         customer, partner_vehicle = data.get("customer"), data.get("partner_vehicle")
         if customer and partner and customer.partner_id != partner.pk:
             self.add_error("customer", "고객 대장과 협력업체가 일치하지 않습니다.")
@@ -352,7 +370,8 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
                 obj.vehicle_model = obj.vehicle_model or booking.vehicle.model_name
                 obj.plate_number = obj.plate_number or booking.vehicle.plate_number
                 obj.odometer_km = obj.odometer_km or booking.vehicle.current_odometer_km
-            obj.assigned_resource = obj.assigned_resource or booking.assigned_resource
+            if not change:
+                obj.assigned_resource = obj.assigned_resource or booking.assigned_resource
         if not change:
             obj.created_by = request.user
         if obj.status == PartnerWorkOrder.Status.COMPLETED and not obj.completed_at:
@@ -406,9 +425,10 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
             ).order_by("pk")
         }
         missing = [part_id for part_id in required if part_id not in parts]
+        allocated = allocated_quantities(parts)
         insufficient = [
             parts[part_id].name for part_id, quantity in required.items()
-            if part_id in parts and parts[part_id].stock_quantity < quantity
+            if part_id in parts and parts[part_id].stock_quantity - allocated.get(part_id, 0) < quantity
         ]
         if missing or insufficient or unlinked_parts:
             # The prior value belongs to this request's form, not the shared
@@ -427,7 +447,7 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
             detail = ", ".join(detail_parts) if detail_parts else "업체 재고 부품"
             self.message_user(
                 request,
-                f"재고가 부족해 정비 완료 처리하지 않았습니다: {detail}. 재고를 보충한 뒤 다시 완료해 주세요.",
+                f"재고가 부족해 정비 완료 처리하지 않았습니다: {detail}. 기본창고로 이동하거나 입고한 뒤 다시 완료해 주세요.",
                 level=messages.ERROR,
             )
             return

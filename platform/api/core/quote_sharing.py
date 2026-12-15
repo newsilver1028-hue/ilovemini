@@ -8,7 +8,7 @@ from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.views.decorators.http import require_GET
 
-from .models import PartnerQuoteShare, PartnerWorkOrder, ServiceEstimate
+from .models import PartnerBooking, PartnerQuoteShare, PartnerWorkOrder, ServiceEstimate
 from .member_display import member_nickname
 
 
@@ -97,6 +97,14 @@ def invalidate_changed_work_order_quote(order):
     order.save(update_fields=("quote_revision", "quote_status", "quote_responded_at", "quote_decline_reason", "status", "updated_at"))
 
 
+def _booking_cancelled(booking_id):
+    # Lock by ID even when still confirmed, so cancellation and response serialize.
+    if not booking_id:
+        return False
+    booking = PartnerBooking.objects.select_for_update().only("status").get(pk=booking_id)
+    return booking.status == PartnerBooking.Status.CANCELLED
+
+
 def create_quote_share(request, *, work_order=None, estimate=None):
     if request.method != "POST":
         return JsonResponse({"detail": "POST 요청만 허용됩니다."}, status=405)
@@ -105,6 +113,9 @@ def create_quote_share(request, *, work_order=None, estimate=None):
             work_order = PartnerWorkOrder.objects.select_for_update().get(pk=work_order.pk)
             if work_order.status in (PartnerWorkOrder.Status.COMPLETED, PartnerWorkOrder.Status.CANCELLED):
                 return JsonResponse({"detail": "완료·취소된 작업에는 새 견적 링크를 만들 수 없습니다."}, status=409)
+        if _booking_cancelled((work_order or estimate).booking_id):
+            return JsonResponse({"detail": "취소된 예약에는 견적 링크를 만들 수 없습니다."}, status=409)
+        if work_order:
             # Only the newest quote revision remains actionable.
             work_order.quote_shares.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
             work_order.quote_revision += 1
@@ -132,6 +143,10 @@ def public_partner_quote(request, token):
         return JsonResponse({"detail": "GET 또는 POST 요청만 허용됩니다."}, status=405)
     share = PartnerQuoteShare.objects.filter(
         token=token, revoked_at__isnull=True, expires_at__gt=timezone.now(),
+    ).exclude(
+        work_order__booking__status=PartnerBooking.Status.CANCELLED,
+    ).exclude(
+        estimate__booking__status=PartnerBooking.Status.CANCELLED,
     ).select_related(
         "work_order__partner", "work_order__customer", "work_order__vehicle", "work_order__partner_vehicle",
         "estimate__booking__partner", "estimate__booking__vehicle", "estimate__booking__customer",
@@ -148,6 +163,8 @@ def public_partner_quote(request, token):
         else:
             with transaction.atomic():
                 work_order = PartnerWorkOrder.objects.select_for_update().get(pk=share.work_order_id)
+                if _booking_cancelled(work_order.booking_id):
+                    raise Http404
                 current_share = PartnerQuoteShare.objects.select_for_update().filter(pk=share.pk).first()
                 if (
                     not current_share

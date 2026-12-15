@@ -9,7 +9,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.db import transaction
-from django.db.models import Avg, Count, F, Q, Sum
+from django.db.models import Avg, Count, Exists, F, OuterRef, Q, Sum
 from django.utils import timezone
 from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -21,7 +21,7 @@ from .integrity import ledger_record_hash, legacy_ledger_record_hash
 from .models import (
     Vehicle, LedgerEntry, LedgerEvidence, Reminder, Notice, Partner, Offer, PushDevice, VehicleTransferCode,
     PartnerStaff, PartnerReview, VehicleOwnership, VehiclePlateHistory, AttendanceCheckin, PartnerBooking, RecordCorrectionRequest,
-    PointTransaction, PointRedemptionRequest,
+    PointTransaction, PointRedemptionRequest, PartnerWorkOrder,
 )
 from .permissions import OwnerOrStaff, SafeMethodsOrStaff
 from .serializers import VehicleSerializer, LedgerEntrySerializer, ReminderSerializer, NoticeSerializer, PartnerSerializer, PartnerReviewSerializer, OfferSerializer, PartnerBookingSerializer
@@ -1032,6 +1032,13 @@ class OfferViewSet(viewsets.ReadOnlyModelViewSet):
         )
 
 
+def _linked_work(booking_id, partner_id):
+    from .workshop_views import ACTIVE_WORK
+    return PartnerWorkOrder.objects.filter(
+        booking_id=booking_id, partner_id=partner_id, status__in=ACTIVE_WORK,
+    )
+
+
 class PartnerBookingViewSet(viewsets.ModelViewSet):
     serializer_class = PartnerBookingSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -1044,7 +1051,9 @@ class PartnerBookingViewSet(viewsets.ModelViewSet):
             can_manage_bookings=True, partner__is_active=True).values("partner_id")
         bookings = PartnerBooking.objects.select_related("partner", "vehicle", "customer", "prepaid_settlement").filter(
             Q(customer=self.request.user) | Q(partner_id__in=memberships)
-        ).distinct()
+        ).annotate(complete_in_erp=Exists(
+            _linked_work(OuterRef("pk"), OuterRef("partner_id"))
+        )).distinct()
         # Only the app feed omits cancellations. Keep the history for the
         # admin sites and the original status checks on detail actions.
         if self.action == "list":
@@ -1114,6 +1123,11 @@ class PartnerBookingViewSet(viewsets.ModelViewSet):
             return Response({"detail": "이미 종료된 예약입니다."}, status=status.HTTP_409_CONFLICT)
         if outcome not in allowed:
             return Response({"detail": "대기 중인 요청은 확정·거절, 확정된 예약은 완료 처리할 수 있습니다."}, status=status.HTTP_400_BAD_REQUEST)
+        # The order completion transaction handles stock, vehicle history and
+        # the booking notification together. Older apps can still send this POST.
+        if outcome == PartnerBooking.Status.COMPLETED and _linked_work(booking.pk, booking.partner_id).exists():
+            return Response({"detail": "이미 접수한 정비입니다. 업체 관리자 작업지시에서 완료해 주세요."},
+                            status=status.HTTP_409_CONFLICT)
         note = str(request.data.get("partner_note", "")).strip()
         if len(note) > 500:
             return Response({"detail": "안내 메모는 500자 이내로 입력해 주세요."}, status=status.HTTP_400_BAD_REQUEST)

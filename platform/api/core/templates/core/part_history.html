@@ -1,0 +1,134 @@
+{% extends "admin/base_site.html" %}
+{% load static partner_format %}
+{% block extrastyle %}{{ block.super }}
+<link rel="stylesheet" href="{% static 'core/partner_admin.css' %}?v=20261216-desk">
+<style>
+.part-history {container-type:inline-size;font-variant-numeric:tabular-nums}
+.part-history p,.part-history small {color:var(--body-quiet-color);line-height:1.6}
+.part-history .history-filter {display:grid;grid-template-columns:minmax(0,1.5fr) repeat(3,minmax(0,1fr));align-items:start;gap:12px;padding:16px;background:var(--darkened-bg)}
+.history-filter label {display:block;margin-bottom:5px;font-weight:600}
+.history-filter :is(input,select) {min-width:0;width:100%;box-sizing:border-box;height:43px;padding:0 10px;background:var(--body-bg);color:var(--body-fg);border:1px solid var(--border-color);border-radius:6px;font-size:15px}
+.history-filter .history-actions {display:flex;gap:8px;align-self:end;grid-area:1/4}
+.history-filter details {grid-column:1/-1}
+.history-filter summary {cursor:pointer;font-weight:600;padding:6px 0}
+.history-filter .history-advanced {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:8px}
+.history-filter .history-actions>* {flex:1;min-height:43px;border-radius:6px;font-size:14px}
+.history-filter button {border:0;cursor:pointer;background:var(--body-fg);color:var(--body-bg);font-weight:700}
+.part-history .history-list {min-width:0;width:100%;table-layout:fixed}
+.history-list tr th,.history-list tr td {font-size:14px;overflow-wrap:anywhere}
+.history-list th:first-child {width:27%}
+.history-list th:last-child {width:22%}
+.history-list td small {font-size:12px}
+.history-list td a {display:inline-flex;align-items:center;min-height:40px;font-weight:600;text-decoration:underline;text-underline-offset:4px}
+.history-list .history-open {color:var(--link-fg);font-weight:600}
+.history-list .history-amount {text-align:right}
+.history-pages {display:flex;gap:16px;justify-content:center;align-items:center;margin-top:16px}
+@container (max-width:780px) {
+  .part-history .history-filter,.history-filter .history-advanced {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .part-history .history-filter {padding:12px}
+  .history-filter .history-actions {grid-area:auto}
+  .history-filter details:not([open]) {grid-column:auto;align-self:center}
+  .history-filter>div:first-child {grid-column:1/-1}
+  .history-filter details[open]+.history-actions {grid-column:1/-1}
+  .history-filter summary {font-size:13px;padding:10px 0}
+  .part-history .history-list,.history-list tbody {display:block}
+  .history-list thead {position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px}
+  .history-list tbody tr {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:14px 5px;border-bottom:1px solid var(--border-color)}
+  .part-history .history-list td {border:none;padding:0;text-align:left;line-height:1.45}
+  .history-list td:first-child {grid-column:1/-1}
+  .history-list td::before {content:attr(data-heading);display:block;margin-bottom:2px;color:var(--body-quiet-color);font-size:12px}
+}
+@container (max-width:450px) {
+  .history-filter .history-actions>* {padding:0 5px;min-width:0}
+  .history-filter :is(input,select) {padding:0 4px;font-size:14px}
+  .history-filter input[type="date"] {appearance:none;font-size:13px}
+}
+@container (max-width:305px) {
+  .part-history .history-filter,.history-filter .history-advanced,.history-list tbody tr {grid-template-columns:minmax(0,1fr)}
+}
+</style>
+{% endblock %}
+{% block content %}
+{% include "core/workshop_nav.html" %}
+<section class="workshop-dashboard part-history" aria-label="부품별 정비 이력">
+  <p>작업지시서의 부품·기타 항목을 조회합니다.</p>
+  {% if selected_part %}
+    <p>선택 부품 <strong>{{ selected_part }}</strong> · <a href="{% querystring part=None page=None %}">부품 고정 해제</a></p>
+  {% endif %}
+  {{ filters.part.errors }}
+  <form method="get" class="workshop-panel history-filter" aria-label="부품 이력 검색">
+    {{ filters.part }}
+    <div>{{ filters.q.label_tag }}{{ filters.q }}{{ filters.q.errors }}</div>
+    <div>{{ filters.plate.label_tag }}{{ filters.plate }}{{ filters.plate.errors }}</div>
+    <div>{{ filters.status.label_tag }}{{ filters.status }}{{ filters.status.errors }}</div>
+    <details {% if filters.errors or filters.partner.value or filters.start.value or filters.end.value or filters.source.value != "all" %}open{% endif %}>
+      <summary>업체·구분·기간</summary>
+      <div class="history-advanced">
+        <div>{{ filters.partner.label_tag }}{{ filters.partner }}{{ filters.partner.errors }}</div>
+        <div>{{ filters.source.label_tag }}{{ filters.source }}{{ filters.source.errors }}</div>
+        <div>{{ filters.start.label_tag }}{{ filters.start }}{{ filters.start.errors }}</div>
+        <div>{{ filters.end.label_tag }}{{ filters.end }}{{ filters.end.errors }}</div>
+      </div>
+      <small>완료일이 없는 작업은 접수일 기준입니다. 직접 입력 항목은 재고와 연결되지 않습니다.</small>
+    </details>
+    <div class="history-actions">
+      <button type="submit">조회</button>
+      <a class="workshop-queue-open" href="{% url 'partner_admin:part-history' %}">초기화</a>
+    </div>
+  </form>
+  {% if not filters.errors %}
+    <div class="workshop-panel__heading">
+      <h2>조회 항목 {{ page.paginator.count|comma }}건</h2>
+      <a class="workshop-queue-open" href="{% url 'partner_admin:core_partnerworkorder_changelist' %}">작업지시 목록</a>
+    </div>
+    {% if page %}
+      {% if filters.status.value != "completed" %}<p>진행 중인 작업은 접수일 기준이며 수량과 금액이 바뀔 수 있습니다.</p>{% endif %}
+      <table class="workshop-table history-list" aria-label="작업별 부품 조회 결과">
+        <thead><tr>
+          <th scope="col">부품·입력 내역</th><th scope="col">차량</th><th scope="col">작업일·상태</th>
+          <th scope="col" class="history-amount">수량·단가</th><th scope="col">업체·작업지시</th>
+        </tr></thead>
+        <tbody>
+        {% for row in page %}
+          {% with order=row.work_order %}
+          <tr>
+            <td data-heading="부품·입력 내역">
+              <strong>{% firstof row.description row.part.name "이름 미입력" %}</strong>
+              {% if row.part_id %}
+                {% if row.description != row.part.name %}<small>{{ row.part.name }}</small>{% endif %}
+                <small>품번 {{ row.part.part_number|default:"미등록" }}{% if row.part.sku %} · 관리번호 {{ row.part.sku }}{% endif %}</small>
+              {% else %}
+                <small>직접 입력 · {{ row.get_kind_display }}</small>
+              {% endif %}
+            </td>
+            <td data-heading="차량"><strong>{{ order.plate_number|default:"차량번호 미입력" }}</strong><small>{{ order.vehicle_model }}</small></td>
+            <td data-heading="작업일·상태">
+              {% if order.status == "completed" %}정비 완료{% else %}<span class="history-open">미완료 · {{ order.get_status_display }}</span>{% endif %}
+              <small>{% if order.completed_at %}완료일{% else %}접수일{% endif %} {{ row.work_date|date:"Y-m-d" }}</small>
+            </td>
+            <td class="history-amount" data-heading="수량·단가">
+              <strong>{{ row.quantity|floatformat:"-2" }} {% firstof row.unit row.part.unit %}</strong>
+              <small>단가 {{ row.unit_price_krw|comma }}원</small>
+            </td>
+            <td data-heading="업체·작업지시">
+              <small>{{ row.shop_name }}</small>
+              <a href="{% url 'partner_admin:core_partnerworkorder_change' order.pk %}">WO-{{ order.created_at|date:"ymd" }}-{{ order.pk|stringformat:"05d" }}</a>
+            </td>
+          </tr>
+          {% endwith %}
+        {% endfor %}
+        </tbody>
+      </table>
+      {% if page.has_other_pages %}
+        <nav class="history-pages" aria-label="부품 이력 페이지">
+          {% if page.has_previous %}<a class="workshop-queue-open" href="{% querystring page=page.previous_page_number %}">이전</a>{% endif %}
+          <span>{{ page.number }} / {{ page.paginator.num_pages }}</span>
+          {% if page.has_next %}<a class="workshop-queue-open" href="{% querystring page=page.next_page_number %}">다음</a>{% endif %}
+        </nav>
+      {% endif %}
+    {% else %}
+      <div class="workshop-empty"><strong>조건에 맞는 부품 이력이 없습니다.</strong><p>진행 중인 작업은 작업 상태를 바꿔 조회해 주세요.</p></div>
+    {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

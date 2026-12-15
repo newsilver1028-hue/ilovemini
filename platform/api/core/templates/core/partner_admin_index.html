@@ -1,7 +1,7 @@
 {% extends "admin/base_site.html" %}
 {% load i18n static partner_format %}
 
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/partner_admin.css' %}?v=20261216-desk">{% endblock %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/partner_admin.css' %}?v=20261216-flow">{% endblock %}
 
 {% block content_title %}{% endblock %}
 {% block content %}
@@ -15,6 +15,7 @@
     {% if partner_dashboard.can_manage_work %}<div class="workshop-header-actions"><a id="oil-total" class="workshop-queue-open" href="{% url 'partner_admin:package-settlements' %}">선결제 정산 · 예정 {{ partner_dashboard.prepaid_expected|comma }}원</a><a class="workshop-queue-open" href="{{ kakao_channel_settings_url }}">카카오톡 채널 설정</a><a class="workshop-primary-action" href="{% url 'partner_admin:core_partnerworkorder_add' %}">＋ 정비 접수</a></div>{% endif %}
   </header>
   {% if partner_dashboard.can_manage_work %}
+  {% include "core/workshop_nav.html" %}
   <form class="desk-search" action="{% url 'partner_admin:core_partnerworkorder_changelist' %}" method="get" role="search">
     <label class="visually-hidden" for="desk-query">차량번호, 고객명, 연락처, 정비사 또는 작업 번호</label>
     <input type="search" id="desk-query" name="q" placeholder="차량번호 · 고객명 · 연락처 · 정비사 · 작업 번호" autocomplete="off">
@@ -101,7 +102,7 @@
       <span>재주문 확인</span><strong>{{ partner_dashboard.low_stock_parts }}</strong><small>기준 재고 이하 부품</small>
     </a>
     <a class="workshop-metric" href="{% url 'partner_admin:core_partnerfinancialentry_changelist' %}?kind__exact=income&amp;occurred_at__year={{ partner_dashboard.today|date:'Y' }}&amp;occurred_at__month={{ partner_dashboard.today|date:'n' }}">
-      <span>이번 달 장부 입금</span><strong>{{ partner_dashboard.month_income|comma }}원</strong><small>직접 등록한 입금 기록</small>
+      <span>이번 달 장부 입금</span><strong>{{ partner_dashboard.month_income|comma }}원</strong><small>미수 회수 포함 · POS 제외</small>
     </a>
     <a class="workshop-metric" href="{% url 'partner_admin:core_partnerfinancialentry_changelist' %}?kind__exact=expense&amp;occurred_at__year={{ partner_dashboard.today|date:'Y' }}&amp;occurred_at__month={{ partner_dashboard.today|date:'n' }}">
       <span>이번 달 장부 경비</span><strong>{{ partner_dashboard.month_expense|comma }}원</strong><small>직접 등록한 경비 기록</small>

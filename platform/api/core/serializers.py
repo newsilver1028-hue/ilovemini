@@ -118,7 +118,7 @@ class LedgerEntrySerializer(serializers.ModelSerializer):
             # for personal data. Expose only structured facts after a handover.
             data.update(description=instance.get_kind_display(), evidence_url="", evidence_images=[],
                         correction_reason="", part_number="", amount_krw=None, gross_amount_krw=None, payment_method="",
-                        quantity_liters=None)
+                        quantity_liters=None, line_items=[])
         return data
 
     def get_evidence_images(self, obj):
@@ -279,6 +279,17 @@ class PartnerBookingSerializer(serializers.ModelSerializer):
         # Resource allocation is workshop-managed. Public booking callers must
         # not choose a technician/bay to bypass capacity checks.
         read_only_fields = ["id", "partner_name", "vehicle_name", "duration_minutes", "assigned_resource", "status", "cancellation_reason", "partner_note", "requested_at", "updated_at"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not data["can_manage"]:
+            # Keep the existing response shape without exposing a resource ID.
+            data["assigned_resource"] = None
+        elif instance.status == PartnerBooking.Status.CONFIRMED:
+            data["complete_in_erp"] = getattr(instance, "complete_in_erp", False)
+            if data["complete_in_erp"] and data["prepaid"]:
+                data["prepaid"]["can_complete"] = False
+        return data
 
     def get_can_manage(self, obj):
         request = self.context.get("request")

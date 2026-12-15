@@ -1,0 +1,150 @@
+{% extends "admin/base_site.html" %}
+{% block extrastyle %}{{ block.super }}
+<style>
+  .work-board { max-width:1360px; margin-inline:auto; color:var(--body-fg); line-height:1.5; overflow-wrap:anywhere; }
+  .work-board :is(a,button,input,select,summary) { font:inherit; }
+  .work-board :is(button,input:not([type=hidden]),select,summary,.filter-link) {
+    min-height:40px; padding:8px 12px; box-sizing:border-box; border:1px solid var(--border-color);
+    background:var(--body-bg); color:var(--body-fg); border-radius:7px; max-width:100%;
+  }
+  .work-board :is(button,summary,.filter-link) { cursor:pointer; font-weight:650; }
+  .work-board button, .work-board .filter-link[aria-current] { background:#a71e39; color:white; border-color:#a71e39; }
+  .work-board :is(summary,button,.filter-link):hover { text-decoration:underline; text-underline-offset:3px; }
+  .work-board .toolbar, .work-board .bar, .work-board .links { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .work-board .bar { justify-content:space-between; margin-bottom:14px; }
+  .work-board .links { gap:14px; }
+  .work-board .toolbar { padding:14px; border-radius:10px; background:var(--darkened-bg); }
+  .work-board .toolbar input { min-width:0; flex:1 1 200px; }
+  .work-board .toolbar select { flex:0 1 auto; }
+  .work-board .toolbar a { padding:8px; }
+  .work-board .views { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:14px 0; }
+  .work-board .views strong { margin-left:auto; }
+  .work-board .lane { margin:0 0 18px; border:1px solid var(--border-color); border-radius:12px; overflow:hidden; }
+  .work-board .lane h2 { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:0; font-size:16px; padding:12px 16px; font-weight:750; background:var(--darkened-bg); color:var(--body-fg); }
+  .work-board .lane h2 span { font-size:13px; font-weight:500; }
+  .work-board .lane h2.unassigned { border-inline-start:4px solid #be7a16; }
+  .work-board article { padding:14px 16px; border-top:1px solid var(--hairline-color); }
+  .work-board .job { display:grid; grid-template-columns:minmax(140px,1.4fr) minmax(100px,1fr) minmax(120px,1fr) auto; align-items:center; gap:12px; }
+  .work-board .job a, .work-board .job strong { font-weight:700; font-size:15px; }
+  .work-board .cancelled-booking { border-inline-start:3px solid #be7a16; padding-inline-start:10px; }
+  .work-board small { display:block; font-size:13px; color:var(--body-quiet-color); margin-top:2px; }
+  .work-board details[open] { grid-column:1/-1; }
+  .work-board details[open] summary { width:fit-content; }
+  .work-board .assign { display:flex; flex-wrap:wrap; gap:10px; align-items:end; margin-top:10px; }
+  .work-board .assign label { flex:1 1 170px; min-width:0; font-weight:600; }
+  .work-board .assign :is(input:not([type=hidden]),select) { display:block; margin-top:4px; width:100%; font-weight:400; }
+  .work-board .empty { text-align:center; padding:36px 14px; background:var(--darkened-bg); border-radius:10px; }
+  @media (max-width:650px) {
+    .work-board .job { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+    .work-board .job details:not([open]) { justify-self:end; }
+    .work-board .views strong { flex-basis:100%; margin:5px 0; }
+    .work-board .filter-link { flex:1; text-align:center; padding-inline:5px; }
+    .work-board .assign button { width:100%; }
+    .work-board .toolbar input { flex-basis:100%; }
+    .work-board .toolbar select { flex-grow:1; min-width:0; }
+    .work-board article { padding:12px; }
+  }
+</style>
+{% endblock %}
+{% block content %}
+{% include "core/workshop_nav.html" %}
+<section class="work-board" aria-label="진행 작업 배정">
+  <div class="bar">
+    <nav class="links">
+      <a href="{% url 'partner_admin:index' %}">업체 홈</a>
+      <a href="{% url 'partner_admin:core_partnerworkorder_add' %}">＋ 정비 접수</a>
+      <a href="{% url 'partner_admin:core_partnerworkresource_changelist' %}">정비사·작업대 관리</a>
+    </nav>
+    <a href="{{ request.get_full_path }}">새로고침</a>
+  </div>
+  {% if assignment_error %}<p role="alert" class="errornote">{{ assignment_error }}</p>{% endif %}
+  <form method="get" class="toolbar" role="search">
+    {% if by_bay %}<input type="hidden" name="group" value="bay">{% endif %}
+    {% if missing %}<input type="hidden" name="unassigned" value="1">{% endif %}
+    {% if shops|length > 1 %}
+      <select name="partner" aria-label="업체">
+        <option value="">전체 업체</option>
+        {% for shop in shops %}<option value="{{ shop.pk }}" {% if selected == shop.pk|stringformat:'s' %}selected{% endif %}>{{ shop }}</option>{% endfor %}
+      </select>
+    {% endif %}
+    <select name="status" aria-label="작업 상태">
+      <option value="">진행 상태 전체</option>
+      {% for state in statuses %}<option value="{{ state.value }}" {% if state.value == status %}selected{% endif %}>{{ state.label }}</option>{% endfor %}
+    </select>
+    <input type="search" aria-label="작업 검색" name="q" value="{{ query }}" maxlength="100" placeholder="차량번호 · 차종 · 정비사 · 작업대 · 작업 번호">
+    <button type="submit">조회</button>
+    <a href="{% url 'partner_admin:workshop-board' %}">초기화</a>
+  </form>
+  <nav class="views" aria-label="분류 방식">
+    <a class="filter-link" href="{% querystring group=None page=None unassigned=None %}" {% if not by_bay %}aria-current="page"{% endif %}>정비사별</a>
+    <a class="filter-link" href="{% querystring group='bay' page=None unassigned=None %}" {% if by_bay %}aria-current="page"{% endif %}>작업대별</a>
+    {% if missing %}
+      <a class="filter-link" href="{% querystring unassigned=None page=None %}" aria-current="true">미배정 해제</a>
+    {% else %}
+      <a class="filter-link" href="{% querystring unassigned='1' page=None %}">미배정만</a>
+    {% endif %}
+    <strong>진행 작업 {{ page.paginator.count }}건</strong>
+  </nav>
+  {% regroup page by lane as groups %}
+  {% for lane in groups %}
+    <section class="lane">
+      <h2 {% if not lane.grouper.1 %}class="unassigned"{% endif %}>
+        {% if shops|length > 1 %}<span>{{ lane.grouper.0 }}</span>{% endif %}
+        {{ lane.grouper.1|default:"미배정" }}
+        <span>총 {{ lane.list.0.group_count }}건</span>
+      </h2>
+      {% for order in lane.list %}
+      <article id="job-{{ order.pk }}">
+        <div class="job">
+          <div>
+            <a href="{% url 'partner_admin:core_partnerworkorder_change' order.pk %}">{{ order.plate_number|default:"번호 미등록" }} · #{{ order.pk }}</a>
+            <small>{{ order.vehicle_model|default:"차량명 미입력" }}</small>
+          </div>
+          <div><strong>{{ order.get_status_display }}</strong><small>접수 {{ order.created_at|date:"m/d H:i" }}</small></div>
+          <div>{{ order.technician|default:"정비사 미배정" }}<small>{{ order.bay_name|default:"작업대 미배정" }}</small></div>
+          {% if order.booking_cancelled %}
+          <div class="cancelled-booking"><strong>예약 취소 · 배정 불가</strong><small>작업지시를 확인해 주세요.</small></div>
+          {% else %}
+          <details>
+            <summary>배정 변경</summary>
+            <form class="assign" method="post">
+              {% csrf_token %}
+              <input type="hidden" name="work_order_id" value="{{ order.pk }}">
+              <input type="hidden" name="version" value="{{ order.updated_at|date:'c' }}">
+              <label>담당 정비사
+                <input name="technician_name" value="{{ order.technician }}" maxlength="100" list="staff-{{ order.pk }}" placeholder="선택 또는 직접 입력" autocomplete="off">
+              </label>
+              <datalist id="staff-{{ order.pk }}">
+                {% for tech in order.technicians %}<option value="{{ tech.name }}"></option>{% endfor %}
+              </datalist>
+              <label>작업대
+                <select name="bay">
+                  <option value="">미배정</option>
+                  {% for bay in order.bays %}<option value="{{ bay.pk }}" {% if bay.pk == order.assigned_resource_id %}selected{% endif %}>{{ bay.name }}</option>{% endfor %}
+                </select>
+              </label>
+              <button type="submit">배정 저장</button>
+            </form>
+            <small>정비사 이름을 지우면 담당이 해제됩니다. 예약 일정과 작업 상태는 유지됩니다.</small>
+          </details>
+          {% endif %}
+        </div>
+        {% if order.customer_concern %}<small>{{ order.customer_concern|truncatechars:96 }}</small>{% endif %}
+      </article>
+      {% endfor %}
+    </section>
+  {% empty %}
+    <div class="empty">
+      <strong>해당하는 진행 작업이 없습니다.</strong>
+      <small>완료 및 취소 건은 <a href="{% url 'partner_admin:core_partnerworkorder_changelist' %}">전체 작업 목록</a>에서 확인하세요.</small>
+    </div>
+  {% endfor %}
+  {% if page.has_other_pages %}
+    <nav class="bar" aria-label="작업 목록 페이지">
+      {% if page.has_previous %}<a class="filter-link" href="{% querystring page=page.previous_page_number %}">이전</a>{% endif %}
+      {{ page.number }} / {{ page.paginator.num_pages }}
+      {% if page.has_next %}<a class="filter-link" href="{% querystring page=page.next_page_number %}">다음</a>{% endif %}
+    </nav>
+  {% endif %}
+</section>
+{% endblock %}

@@ -10,6 +10,7 @@ from django.db.models import F
 from django.http import HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.urls import path, reverse
 from django.utils import timezone
+from django.utils.html import format_html
 from django.conf import settings
 from django.shortcuts import render
 import logging
@@ -33,6 +34,7 @@ from .models import (
     PartnerServiceDuration,
 )
 from .partner_admin import active_staff_for, is_system_admin, partner_admin_site, staff_partners
+from .workshop_storage import MAX_STOCK, allocated_quantities
 
 
 class PartnerScopedAdmin(admin.ModelAdmin):
@@ -272,11 +274,34 @@ class PartStockFilter(admin.SimpleListFilter):
 
 
 class PartnerPartAdmin(PartnerScopedAdmin):
-    list_display = ("name", "sku", "part_number", "maker", "stock_quantity", "reorder_level", "purchase_price_krw", "sale_price_krw", "stock_state")
+    list_display = ("name", "part_tools", "sku", "part_number", "maker", "stock_quantity", "reorder_level", "purchase_price_krw", "sale_price_krw", "stock_state")
     list_filter = ("is_active", "maker", PartStockFilter)
     search_fields = ("name", "sku", "part_number", "maker", "location")
-    fields = ("partner", "sku", "part_number", "name", "maker", "unit", "location", "purchase_price_krw", "sale_price_krw", "stock_quantity", "reorder_level", "is_active")
-    readonly_fields = ("stock_quantity",)
+    fields = ("partner", "sku", "part_number", "name", "maker", "unit", "location", "purchase_price_krw", "sale_price_krw", "stock_quantity", "reorder_level", "is_active", "part_tools")
+    readonly_fields = ("stock_quantity", "part_tools")
+
+    @admin.display(description="조회")
+    def part_tools(self, obj):
+        if not obj or not obj.pk:
+            return "부품을 저장한 후 이용할 수 있습니다."
+        history = reverse("partner_admin:part-history")
+        link = format_html('<a href="{}?partner={}&amp;part={}">정비 이력</a>', history, obj.partner_id, obj.pk)
+        if not obj.is_active:
+            return link
+        return format_html('{} · <a href="{}?partner={}&amp;part={}#inventory-action">창고</a>',
+                           link, reverse("partner_admin:workshop-storage"), obj.partner_id, obj.pk)
+
+    @transaction.atomic
+    def save_model(self, request, obj, form, change):
+        if change:
+            # Editing catalogue details must not restore an earlier total.
+            current = PartnerPart.objects.select_for_update().get(
+                pk=obj.pk, partner_id__in=self.allowed_partner_ids(request)
+            )
+            if current.partner_id != obj.partner_id:
+                raise PermissionDenied("등록된 부품의 업체는 변경할 수 없습니다.")
+            obj.stock_quantity = current.stock_quantity
+        super().save_model(request, obj, form, change)
 
     @admin.display(description="재고 상태")
     def stock_state(self, obj):
@@ -303,6 +328,13 @@ class PartnerPurchaseForm(forms.ModelForm):
         quantity, unit_price = data.get("quantity"), data.get("unit_price_krw")
         if quantity and unit_price is not None and quantity * unit_price > 2_000_000_000:
             self.add_error("quantity", "매입 금액이 허용 범위를 초과합니다.")
+        if quantity and data.get("part") and data.get("partner"):
+            with transaction.atomic():
+                current = PartnerPart.objects.select_for_update().get(pk=data["part"].pk)
+                if not current.is_active:
+                    self.add_error("part", "비활성 부품입니다. 부품 정보를 다시 확인해 주세요.")
+                elif current.stock_quantity + quantity > MAX_STOCK:
+                    self.add_error("quantity", "입고 후 매장 재고가 허용 범위를 초과합니다.")
         total = (quantity or 0) * (unit_price or 0)
         if data.get("paid_krw", 0) > total:
             self.add_error("paid_krw", "지불액이 매입 합계를 초과할 수 없습니다.")
@@ -375,7 +407,7 @@ class PartnerStockMovementForm(forms.ModelForm):
         ]
         self.fields["reason"].help_text = (
             "매입 입고와 정비 사용 출고는 매입 등록·작업 완료 시 자동 반영됩니다. "
-            "이 화면에서는 수동 조정, 반품, 파손·폐기만 기록하세요."
+            "이 화면은 기본창고를 기준으로 수동 조정, 반품, 파손·폐기를 기록합니다."
         )
 
     def clean(self):
@@ -385,14 +417,18 @@ class PartnerStockMovementForm(forms.ModelForm):
         if data.get("work_order") and data.get("partner") and data["work_order"].partner_id != data["partner"].pk:
             self.add_error("work_order", "작업과 업체가 일치하지 않습니다.")
         part, quantity = data.get("part"), data.get("quantity")
-        if part and quantity and data.get("direction") == PartnerStockMovement.Direction.OUT:
+        if part and quantity and data.get("direction"):
             # ModelAdmin's POST transaction keeps this lock through save_model.
             # Re-read after taking the lock so a concurrent outbound movement
             # becomes a field error rather than a save-time server error.
             with transaction.atomic():
                 current = PartnerPart.objects.select_for_update().get(pk=part.pk)
-                if quantity > current.stock_quantity:
-                    self.add_error("quantity", f"현재고는 {current.stock_quantity:,}개입니다. 현재고보다 많은 수량을 출고할 수 없습니다.")
+                if data["direction"] == PartnerStockMovement.Direction.OUT:
+                    available = current.stock_quantity - allocated_quantities([part.pk]).get(part.pk, 0)
+                    if quantity > available:
+                        self.add_error("quantity", f"기본창고 현재고는 {available:,}개입니다. 다른 창고의 재고는 먼저 기본창고로 이동해 주세요.")
+                elif current.stock_quantity + quantity > MAX_STOCK:
+                    self.add_error("quantity", "입고 후 매장 재고가 허용 범위를 초과합니다.")
         return data
 
 
@@ -421,8 +457,8 @@ class PartnerStockMovementAdmin(PartnerScopedAdmin):
             raise PermissionDenied("접근 권한이 없는 업체의 자료입니다.")
         part = PartnerPart.objects.select_for_update().get(pk=obj.part_id, partner_id=obj.partner_id)
         next_stock = part.stock_quantity + obj.quantity if obj.direction == PartnerStockMovement.Direction.IN else part.stock_quantity - obj.quantity
-        if next_stock < 0:
-            raise ValidationError("현재고보다 많은 수량을 출고할 수 없습니다.")
+        if next_stock < allocated_quantities([part.pk]).get(part.pk, 0) or next_stock > MAX_STOCK:
+            raise ValidationError("기본창고 재고와 수량을 다시 확인해 주세요.")
         part.stock_quantity = next_stock
         part.save(update_fields=("stock_quantity", "updated_at"))
         obj.balance_after = next_stock
@@ -431,6 +467,15 @@ class PartnerStockMovementAdmin(PartnerScopedAdmin):
 
 
 class PartnerFinancialEntryAdmin(PartnerScopedAdmin):
+    def get_queryset(self, request):
+        return super().get_queryset(request).posted()
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if field and db_field.name == "work_order":
+            field.help_text = "여기서 입금만 등록하면 작업 미수는 줄지 않습니다. 완료 작업의 외상 회수는 고객별 미수에서 한 번만 기록하세요."
+        return field
+
     list_display = ("occurred_at", "kind", "category", "counterparty", "amount_krw", "payment_method", "work_order", "note")
     list_filter = ("kind", "category", "payment_method", "occurred_at")
     search_fields = ("category", "counterparty", "note", "work_order__plate_number", "work_order__customer_name")

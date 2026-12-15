@@ -360,3 +360,17 @@ body:is(.model-partnerworkorder,.model-partnerbooking) #result_list thead { max-
   .workshop-dashboard .workshop-table { min-width:640px; }
   .workshop-dashboard .workshop-table-wrap { min-width:0; }
 }
+
+.workshop-nav {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px;
+  padding:4px; margin:0 0 16px; background:var(--darkened-bg);
+  border:1px solid var(--border-color);border-radius:10px;
+}
+.workshop-nav a {
+  display:flex; align-items:center; justify-content:center; text-align:center;
+  min-height:42px; padding:0 6px; font-size:14px; font-weight:650; color:var(--body-fg)!important;
+  border-radius:7px; word-break:keep-all;
+}
+.workshop-nav a:hover,.workshop-nav a:focus-visible {background:var(--body-bg);text-decoration:underline;text-underline-offset:4px}
+.workshop-nav a[aria-current] {color:#fff!important;background:#a71e39}
+@media(max-width:590px) {.workshop-nav {grid-template-columns:repeat(2,minmax(0,1fr))}.workshop-nav a {font-size:13px}}

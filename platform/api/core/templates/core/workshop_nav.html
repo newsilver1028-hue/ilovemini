@@ -1,0 +1,8 @@
+{% with active=request.resolver_match.url_name %}
+<nav class="workshop-nav" aria-label="정비 업무 바로가기">
+  <a {% if active == "workshop-board" %}aria-current="page"{% endif %} href="{% url 'partner_admin:workshop-board' %}">작업 현황판</a>
+  <a {% if active == "workshop-receivables" %}aria-current="page"{% endif %} href="{% url 'partner_admin:workshop-receivables' %}">미수 · 수납</a>
+  <a {% if active == "workshop-storage" %}aria-current="page"{% endif %} href="{% url 'partner_admin:workshop-storage' %}">창고 이동 · 실사</a>
+  <a {% if active == "part-history" %}aria-current="page"{% endif %} href="{% url 'partner_admin:part-history' %}">부품별 정비 이력</a>
+</nav>
+{% endwith %}

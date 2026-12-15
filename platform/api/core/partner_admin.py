@@ -132,7 +132,17 @@ class PartnerAdminSite(AdminSite):
 
     def get_urls(self):
         from .package_settlements import settlement_view, upcoming
+
+        from .workshop_receipts import receivables
+        from .workshop_board import workshop_board
+        from .storage_views import workshop_storage
+        from .part_history_views import part_history
+
         return [
+            path("receivables/", self.admin_view(receivables), name="workshop-receivables"),
+            path("workshop-board/", self.admin_view(workshop_board), name="workshop-board"),
+            path("storage/", self.admin_view(workshop_storage), name="workshop-storage"),
+            path("part-history/", self.admin_view(part_history), name="part-history"),
             path("package-settlements/upcoming/", self.admin_view(upcoming), name="package-upcoming"),
             path("package-settlements/", self.admin_view(settlement_view), {"site": self}, name="package-settlements"),
             path(
@@ -232,8 +242,8 @@ class PartnerAdminSite(AdminSite):
             "active_orders": orders.filter(status__in=ACTIVE_WORK).count(),
             "awaiting_approval": orders.filter(status=PartnerWorkOrder.Status.WAITING_APPROVAL).count(),
             "low_stock_parts": PartnerPart.objects.filter(partner_id__in=partner_ids, is_active=True, stock_quantity__lte=F("reorder_level")).count(),
-            "month_income": PartnerFinancialEntry.objects.filter(partner_id__in=partner_ids, kind=PartnerFinancialEntry.Kind.INCOME, occurred_at__year=today.year, occurred_at__month=today.month).aggregate(total=Sum("amount_krw"))["total"] or 0,
-            "month_expense": PartnerFinancialEntry.objects.filter(partner_id__in=partner_ids, kind=PartnerFinancialEntry.Kind.EXPENSE, occurred_at__year=today.year, occurred_at__month=today.month).aggregate(total=Sum("amount_krw"))["total"] or 0,
+            "month_income": PartnerFinancialEntry.objects.posted().filter(partner_id__in=partner_ids, kind=PartnerFinancialEntry.Kind.INCOME, occurred_at__year=today.year, occurred_at__month=today.month).aggregate(total=Sum("amount_krw"))["total"] or 0,
+            "month_expense": PartnerFinancialEntry.objects.posted().filter(partner_id__in=partner_ids, kind=PartnerFinancialEntry.Kind.EXPENSE, occurred_at__year=today.year, occurred_at__month=today.month).aggregate(total=Sum("amount_krw"))["total"] or 0,
             "recent_orders": orders.order_by("-updated_at", "-pk")[:8],
             "today": today,
         }
@@ -340,11 +350,11 @@ class PartnerAdminSite(AdminSite):
         except ValueError:
             report_month = today.replace(day=1)
         partner_ids = staff_partners(request, booking=True)
-        income = PartnerFinancialEntry.objects.filter(
+        income = PartnerFinancialEntry.objects.posted().filter(
             partner_id__in=partner_ids, kind=PartnerFinancialEntry.Kind.INCOME,
             occurred_at__year=report_month.year, occurred_at__month=report_month.month,
         ).aggregate(total=Sum("amount_krw"))["total"] or 0
-        expenses = PartnerFinancialEntry.objects.filter(
+        expenses = PartnerFinancialEntry.objects.posted().filter(
             partner_id__in=partner_ids, kind=PartnerFinancialEntry.Kind.EXPENSE,
             occurred_at__year=report_month.year, occurred_at__month=report_month.month,
         ).aggregate(total=Sum("amount_krw"))["total"] or 0
@@ -378,7 +388,7 @@ class PartnerAdminSite(AdminSite):
             "stock_value": stock_value,
             "completed_orders": work_orders.filter(status=PartnerWorkOrder.Status.COMPLETED).count(),
             "open_orders": work_orders.exclude(status__in=[PartnerWorkOrder.Status.COMPLETED, PartnerWorkOrder.Status.CANCELLED]).count(),
-            "recent_finances": PartnerFinancialEntry.objects.filter(
+            "recent_finances": PartnerFinancialEntry.objects.posted().filter(
                 partner_id__in=partner_ids, occurred_at__year=report_month.year,
                 occurred_at__month=report_month.month,
             ).select_related("partner", "work_order")[:20],
@@ -570,9 +580,9 @@ class PartnerAdminSite(AdminSite):
         add_sheet("차량", ["업체", "고객", "연락처", "차량번호", "제조사", "차종", "연식", "차대번호", "최초등록일", "주행거리 km", "메모"],
             PartnerVehicle.objects.filter(partner_id__in=partner_ids).select_related("partner", "customer").order_by("partner_id", "pk"),
             lambda x: [x.partner.name, x.customer.name, x.customer.phone, x.plate_number, x.manufacturer, x.model_name, x.model_year or "", x.vin, x.first_registration_date.isoformat() if x.first_registration_date else "", x.current_odometer_km or "", x.notes])
-        add_sheet("부품재고", ["업체", "관리번호", "부품번호", "부품명", "제조사", "단위", "위치", "매입단가", "판매단가", "현재고", "재주문 기준", "사용"],
+        add_sheet("부품재고", ["업체", "관리번호", "부품번호", "부품명", "제조사", "단위", "위치", "매입단가", "판매단가", "현재고", "재주문 기준", "사용", "부품 ID"],
             PartnerPart.objects.filter(partner_id__in=partner_ids).select_related("partner").order_by("partner_id", "pk"),
-            lambda x: [x.partner.name, x.sku, x.part_number, x.name, x.maker, x.unit, x.location, x.purchase_price_krw, x.sale_price_krw, x.stock_quantity, x.reorder_level, x.is_active])
+            lambda x: [x.partner.name, x.sku, x.part_number, x.name, x.maker, x.unit, x.location, x.purchase_price_krw, x.sale_price_krw, x.stock_quantity, x.reorder_level, x.is_active, x.pk])
         add_sheet("작업지시", ["작업번호", "업체", "접수일", "차량번호", "차량", "고객", "연락처", "주행거리 km", "상태", "견적상태", "견적금액", "최종금액", "수납", "작업자", "요청", "진단", "작업내용"],
             PartnerWorkOrder.objects.filter(partner_id__in=partner_ids).select_related("partner").order_by("partner_id", "pk"),
             lambda x: [f"WO-{x.created_at:%y%m%d}-{x.pk:05d}", x.partner.name, timezone.localtime(x.created_at).strftime("%Y-%m-%d %H:%M"), x.plate_number, x.vehicle_model, x.customer_name, x.contact_phone, x.odometer_km or "", x.get_status_display(), x.get_quote_status_display(), x.quoted_total_krw, x.final_total_krw, x.paid_amount_krw, x.technician_name, x.customer_concern, x.inspection_notes, x.work_notes])
@@ -586,8 +596,31 @@ class PartnerAdminSite(AdminSite):
             PartnerStockMovement.objects.filter(partner_id__in=partner_ids).select_related("partner", "part", "work_order").order_by("partner_id", "pk"),
             lambda x: [timezone.localtime(x.created_at).strftime("%Y-%m-%d %H:%M"), x.partner.name, x.part.name, x.get_direction_display(), x.get_reason_display(), x.quantity, x.balance_after, x.work_order_id or "", x.note])
         add_sheet("입금경비", ["업체", "처리일", "구분", "항목", "금액", "수단", "상대방", "작업번호", "메모"],
-            PartnerFinancialEntry.objects.filter(partner_id__in=partner_ids).select_related("partner", "work_order").order_by("partner_id", "pk"),
+            PartnerFinancialEntry.objects.posted().filter(partner_id__in=partner_ids).select_related("partner", "work_order").order_by("partner_id", "pk"),
             lambda x: [x.partner.name, x.occurred_at.isoformat(), x.get_kind_display(), x.category, x.amount_krw, x.get_payment_method_display() if x.payment_method else "", x.counterparty, x.work_order_id or "", x.note])
+        from .models import WorkshopReceipt, WarehouseStock, WarehouseEvent
+        from .workshop_storage import PRIMARY
+        add_sheet("미수 회수 이력", ["기록 ID", "업체", "작업 ID", "등록 시각", "수납액", "수단", "등록 직후 잔액", "상태", "취소 시각", "취소 사유"],
+            WorkshopReceipt.objects.filter(entry__partner_id__in=partner_ids,
+                entry__work_order__partner_id=F("entry__partner_id")).select_related("entry__partner").order_by("pk"),
+            lambda r: [r.pk, r.entry.partner.name, r.entry.work_order_id, timezone.localtime(r.entry.created_at).isoformat(),
+                       r.entry.amount_krw, r.entry.get_payment_method_display(), r.balance_after, "취소" if r.voided_at else "등록",
+                       timezone.localtime(r.voided_at).isoformat() if r.voided_at else "", r.void_reason])
+        guide.append(["미수 회수 이력", "취소되지 않은 회수액은 입금경비에도 포함됩니다. 두 시트의 금액을 중복 합산하지 마세요."])
+        guide.append(["창고별 재고", "부품재고 시트는 매장 총수량입니다. 기본창고 수량은 총수량에서 보조창고 수량의 합을 뺀 값입니다."])
+        add_sheet("보조창고 재고", ["업체", "부품 ID", "관리번호", "부품명", "창고", "수량"],
+            WarehouseStock.objects.filter(part__partner_id__in=partner_ids,
+                warehouse__partner_id=F("part__partner_id")).select_related("part__partner", "warehouse").order_by("part_id", "warehouse_id"),
+            lambda r: [r.part.partner.name, r.part_id, r.part.sku, r.part.name, r.warehouse.name, r.quantity])
+        add_sheet("창고 이동 및 실사", ["일시", "업체", "부품 ID", "부품명", "유형", "대상", "변경 전", "변경 후", "도착 창고", "도착 후", "매장 총재고", "메모"],
+            WarehouseEvent.objects.filter(part__partner_id__in=partner_ids).filter(
+                Q(source__isnull=True) | Q(source__partner_id=F("part__partner_id")),
+                Q(destination__isnull=True) | Q(destination__partner_id=F("part__partner_id")),
+            ).select_related("part__partner", "source", "destination").order_by("pk"),
+            lambda r: [timezone.localtime(r.created_at).isoformat(), r.part.partner.name, r.part_id, r.part.name,
+                       r.get_kind_display(), r.source.name if r.source_id else PRIMARY, r.before, r.after,
+                       (r.destination.name if r.destination_id else PRIMARY) if r.kind == "move" else "",
+                       r.destination_after, r.total_after, r.note])
         add_sheet("POS결제", ["결제 ID", "업체 ID", "업체", "일시", "취소 일시", "취소 금액", "제공사", "작업 ID", "거래번호", "수단", "상태", "금액", "승인번호"],
             PartnerPayment.objects.filter(partner_id__in=partner_ids).select_related("partner").order_by("partner_id", "pk"),
             lambda x: [x.pk, x.partner_id, x.partner.name, timezone.localtime(x.paid_at).strftime("%Y-%m-%d %H:%M"), timezone.localtime(x.cancelled_at).strftime("%Y-%m-%d %H:%M") if x.cancelled_at else "", x.cancelled_amount_krw, x.provider_name, x.work_order_id, x.provider_transaction_id, x.get_method_display(), x.get_status_display(), x.amount_krw, x.approval_code])
@@ -856,7 +889,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
 
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         field = super().formfield_for_dbfield(db_field, request, **kwargs)
-        labels = {"status": "예약 상태", "partner_note": "업체 메모", "duration_minutes": "예상 작업 시간(분)"}
+        labels = {"status": "예약 상태", "partner_note": "고객 안내 (앱에 표시)", "duration_minutes": "예상 작업 시간(분)"}
         if field and db_field.name in labels:
             field.label = labels[db_field.name]
         if field and db_field.name == "scheduled_at":

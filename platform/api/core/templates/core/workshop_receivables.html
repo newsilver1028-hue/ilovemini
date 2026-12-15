@@ -1,0 +1,131 @@
+{% extends "admin/base_site.html" %}
+{% load partner_format %}
+{% block extrastyle %}{{ block.super }}
+<style>
+.ar {max-width:1180px;margin:auto;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.55}
+.ar small,.ar p {color:var(--body-quiet-color);font-size:13px;line-height:1.55}
+.ar :is(button,input:not([type=hidden],[type=checkbox]),select,.action,summary) {min-height:42px;box-sizing:border-box;font:inherit;padding:9px 12px;border-radius:7px;border:1px solid var(--border-color);max-width:100%;min-width:0;background:var(--body-bg);color:var(--body-fg)}
+.ar :is(button,summary,.action){cursor:pointer;font-weight:650;display:inline-flex;align-items:center;justify-content:center}
+.ar .tools button,.ar .action[aria-current] {background:#a71e39;color:#fff;border-color:#a71e39}
+.ar :is(button,.action,summary):hover{text-decoration:underline;text-underline-offset:3px}
+.ar .bar,.ar .tools,.ar .links {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.ar .links {gap:18px}
+.ar .tools {padding:16px;border-radius:10px;background:var(--darkened-bg);align-items:end}
+.ar .tools label {display:grid;gap:4px;min-width:0;font-size:13px;flex:1 1 140px}
+.ar .tools .wide {flex:2 1 220px}
+.ar .tools .check {display:flex;align-items:center;flex-basis:100%;gap:8px}
+.ar .check input {height:18px;width:18px;flex-shrink:0}
+.ar .bar {justify-content:space-between}
+.ar h2 {margin:0;font-size:20px}
+.ar .amount {font-size:18px;font-weight:700}
+.ar .line {display:grid;grid-template-columns:1.4fr 1.2fr 1fr auto;gap:14px;align-items:center;padding:18px 6px;border-top:1px solid var(--border-color)}
+.ar small {display:block;margin-top:3px}
+.ar .warn {border-left:4px solid #d99222;padding-left:14px;color:var(--body-fg)}
+.ar .line details {grid-column:1/-1}
+.ar .line details[open] summary {margin-bottom:8px}
+.ar .empty {padding:26px;text-align:center;border-block:1px solid var(--border-color)}
+.ar .pages {margin-top:20px;justify-content:center}
+@media(max-width:780px){
+  .ar .line {grid-template-columns:1fr 1fr;gap:12px;padding:14px 0}
+  .ar .line .action {justify-self:end}
+  .ar .tools button {flex:auto}
+  .ar .links {gap:8px}
+}
+</style>
+{% endblock %}
+{% block content %}
+{% include "core/workshop_nav.html" %}
+<section class="ar" aria-label="완료 작업 미수 관리">
+  <nav class="links" aria-label="미수 조회">
+    <a class="action" href="{% url 'partner_admin:workshop-receivables' %}" {% if mode == 'customers' %}aria-current="page"{% endif %}>고객별 미수</a>
+    <a class="action" href="?mode=orders" {% if mode == 'orders' %}aria-current="page"{% endif %}>작업별 미수</a>
+    <a class="action" href="?mode=history" {% if mode == 'history' %}aria-current="page"{% endif %}>수납 기록</a>
+    <a href="{% url 'partner_admin:core_partnerfinancialentry_changelist' %}">입금 장부</a>
+    <a href="{% url 'partner_admin:index' %}">정비 운영</a>
+  </nav>
+  {% if order %}
+    <div class="bar">
+      <div><h2>{{ order.customer_name|default:"고객명 미등록" }} · {{ order.plate_number|default:"차량번호 미등록" }}</h2>
+      <small>{{ order.partner }} · {{ order.contact_phone|default:"연락처 미등록" }}</small></div>
+      <a class="action" href="{% url 'partner_admin:core_partnerworkorder_change' order.pk %}">작업 #{{ order.pk }} 보기</a>
+    </div>
+    <div class="bar">
+      <strong>최종 {{ order.final_total_krw|comma }}원</strong><strong>수납 {{ order.paid_amount_krw|comma }}원</strong>
+      <strong class="amount">미수 {{ balance|comma }}원</strong>
+    </div>
+    {% if balance %}
+      <p class="warn">실제 받은 금액만 입력하세요. 입금 장부에도 자동 등록됩니다. POS나 장부에 이미 기록한 금액은 중복 입력하지 마세요.</p>
+      {% if previous %}<p class="warn">이 작업에 별도로 연결한 장부 입금 {{ previous|comma }}원이 있습니다. 기존 입금 내역부터 대조해 주세요.</p>{% endif %}
+      <form class="tools" method="post">
+        {% csrf_token %}<input type="hidden" name="token" value="{{ token }}">
+        <label>이번 수납액(원)<input name="amount" type="number" inputmode="numeric" min="1" max="{{ balance }}" required placeholder="최대 {{ balance|comma }}원"></label>
+        <label>수납 수단<select name="method" required><option value="">선택</option>{% for value, label in methods %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>
+        <label class="wide">메모 (선택)<input name="note" maxlength="160"></label>
+        {% if prepaid %}<label class="check"><input type="checkbox" name="extra_only" required>선결제 패키지를 제외한 추가 작업 금액만 입력했습니다.</label>{% endif %}
+        <label class="check"><input type="checkbox" name="verified" required>실제 입금을 확인했고 다른 곳에 중복 기록하지 않았습니다.</label>
+        <button name="action" value="record">수납 기록 저장</button>
+      </form>
+    {% endif %}
+    <h2>이 작업의 미수 회수 내역</h2>
+    <p>여기서 등록한 수납만 표시합니다. 기록을 취소하면 원래 입금일의 장부 합계에서 제외하고 미수 잔액을 복원합니다. 카드 승인이나 실제 환불은 처리하지 않습니다.</p>
+  {% else %}
+    {% if anchor %}
+      <div class="bar"><h2>{{ anchor.customer_name|default:"고객명 미등록" }} · {{ anchor.partner }}</h2><a href="{% querystring account=None mode='customers' page=None %}">고객 목록으로</a></div>
+      {% if query or age %}<p>현재 조건 {% if query %}‘{{ query }}’ {% endif %}{% if age %}{{ age }}일 이상{% endif %} · <a href="?account={{ anchor.pk }}">이 고객 전체 미수 보기</a></p>{% endif %}
+    {% else %}
+      <form class="tools" method="get">
+        <input type="hidden" name="mode" value="{{ mode }}">
+        <label>업체<select name="shop"><option value="">전체 업체</option>{% for s in shops %}<option value="{{ s.pk }}" {% if s.pk|stringformat:"s" == shop %}selected{% endif %}>{{ s }}</option>{% endfor %}</select></label>
+        <label class="wide">고객명 · 연락처 · 차량번호 · 작업 번호<input name="q" type="search" maxlength="100" value="{{ query }}" placeholder="예시 1234"></label>
+        {% if mode != 'history' %}<label>경과일<select name="age"><option value="">전체 기간</option>{% for n in ages %}<option value="{{ n }}" {% if n == age %}selected{% endif %}>{{ n }}일 이상</option>{% endfor %}</select></label>{% endif %}
+        <button>조회</button><a class="action" href="?mode={{ mode }}">초기화</a>
+      </form>
+    {% endif %}
+    {% if mode == 'history' %}
+      <h2>미수 회수 내역 {{ page.paginator.count }}건</h2>
+      <p>완료 작업에서 별도 수납한 금액과 취소 이력입니다. POS 결제는 POS 결제 내역에서 확인하세요.</p>
+    {% else %}
+      <div class="bar"><strong>조회 결과 {{ page.paginator.count }}{% if mode == 'customers' %}개 계정{% else %}건{% endif %}</strong><strong class="amount">미수 합계 {{ total|comma }}원</strong></div>
+      <p>완료된 작업만 집계합니다. 완료일이 없으면 접수일부터 계산합니다. 등록 고객이나 예약 회원으로 연결되지 않은 건은 작업마다 따로 표시합니다.</p>
+    {% endif %}
+  {% endif %}
+
+  {% for row in page %}
+    <article class="line">
+      {% if mode == "customers" %}
+        <div><strong>{{ row.owner.customer_name|default:"고객명 미등록" }}</strong><small>{{ row.owner.contact_phone|default:"연락처 미등록" }}</small></div>
+        <div>{{ row.partner__name }} {{ row.partner__branch_label }}<small>{% if row.account_kind == 'order' %}미연결 · 작업 #{{ row.example }}{% elif row.account_kind == 'member' %}예약 회원{% else %}등록 고객{% endif %} · {{ row.jobs }}건</small></div>
+        <div><strong>{{ row.amount|comma }}원</strong><small>최장 {{ row.days }}일 경과</small></div>
+        <a class="action" href="{% querystring account=row.example page=None %}">작업별 보기</a>
+      {% elif mode == "orders" %}
+        <div><strong>{{ row.customer_name|default:"고객명 미등록" }} · {{ row.plate_number|default:"차량 미등록" }}</strong><small>{{ row.partner }} · 작업 #{{ row.pk }}</small></div>
+        <div>{{ row.finished|date:"Y.m.d" }} · {{ row.days }}일 경과<small>최종 {{ row.final_total_krw|comma }}원</small></div>
+        <div><strong>미수 {{ row.outstanding|comma }}원</strong><small>수납 {{ row.paid_amount_krw|comma }}원</small></div>
+        <a class="action" href="?order={{ row.pk }}">수납 · 내역</a>
+      {% else %}
+        <div><strong>{{ row.entry.counterparty|default:"고객명 미등록" }} · {{ row.entry.work_order.plate_number|default:"차량 미등록" }}</strong><small>{{ row.entry.partner }} · 작업 #{{ row.entry.work_order_id }}</small></div>
+        <div>{{ row.entry.created_at|date:"Y.m.d H:i" }}<small>{{ row.entry.created_by|default:"담당자 미상" }}{% if row.entry.note %} · {{ row.entry.note }}{% endif %}</small></div>
+        <div><strong>{{ row.entry.amount_krw|comma }}원 · {{ row.entry.get_payment_method_display }}</strong><small>등록 직후 잔액 {{ row.balance_after|comma }}원</small></div>
+        {% if not order %}<a class="action" href="?order={{ row.entry.work_order_id }}">상세</a>{% else %}<strong>기록 #{{ row.pk }}</strong>{% endif %}
+        {% if row.voided_at %}<div style="grid-column:1/-1">취소 · {{ row.voided_at|date:"Y.m.d H:i" }} · {{ row.voided_by|default:"담당자 미상" }} · {{ row.void_reason }}</div>
+        {% elif order %}
+          <details><summary>기록 취소</summary>
+          <form method="post" class="tools">
+            {% csrf_token %}<input type="hidden" name="token" value="{{ row.token }}">
+            <label class="wide">취소 사유<input name="reason" required maxlength="160"></label>
+            <label class="check"><input type="checkbox" name="verified" required>실제 환불 없이 {{ row.entry.amount_krw|comma }}원 수납 기록만 취소합니다.</label>
+            <button name="action" value="void">기록 취소 확정</button>
+          </form></details>
+        {% endif %}
+      {% endif %}
+    </article>
+  {% empty %}
+    <p class="empty">{% if order or mode == 'history' %}등록한 수납 기록이 없습니다.{% else %}조회 조건에 맞는 완료 작업 미수금이 없습니다.{% endif %}</p>
+  {% endfor %}
+  {% if page.has_other_pages %}<nav class="links pages">
+    {% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">이전</a>{% endif %}
+    {{ page.number }} / {{ page.paginator.num_pages }}
+    {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">다음</a>{% endif %}
+  </nav>{% endif %}
+</section>
+{% endblock %}

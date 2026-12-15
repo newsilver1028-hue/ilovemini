@@ -1,0 +1,174 @@
+{% extends "admin/base_site.html" %}
+{% load partner_format %}
+{% block extrastyle %}{{ block.super }}
+<style>
+  .storage { max-width: 1280px; margin: 0 auto; color: var(--body-fg); overflow-wrap: anywhere; }
+  .storage * { box-sizing: border-box; min-width: 0; }
+  .storage h1, .storage h2, .storage p { margin: 0; color: inherit; }
+  .storage h2 { background: transparent; font-size: 18px; font-weight: 700; }
+  .storage .mute, .storage small { font-size: 13px; color: var(--body-quiet-color); line-height: 1.6; }
+  .storage .bar, .storage .flex { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .storage .bar { justify-content: space-between; }
+  .storage .bar + p, .storage h1 + p { margin-top: 6px; }
+  .storage .grow { flex: 1 1 120px; }
+  .storage .columns { display: grid; grid-template-columns: minmax(260px, 2fr) minmax(370px, 3fr); gap: 18px; margin-top: 18px; }
+  .storage .panel { border: 1px solid var(--border-color); padding: 18px; border-radius: 12px; background: var(--body-bg); }
+  .storage .stack { display: flex; flex-direction: column; gap: 14px; }
+  .storage .parts { align-self: start; }
+  .storage label { display: block; color: inherit; font-weight: 600; font-size: 13px; }
+  .storage :is(input,select,button) { margin: 0; min-height: 42px; max-width: 100%; padding: 8px 10px; border-radius: 7px; font-size: 14px; }
+  .storage label :is(select,input) { display: block; width: 100%; margin-top: 5px; }
+  .storage button { background: #ab1e39; color: white; border: 0; cursor: pointer; font-weight: 700; }
+  .storage button.secondary { color: var(--body-fg); border: 1px solid var(--border-color); background: var(--darkened-bg); }
+  .storage .part, .storage .entry { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; padding: 12px 8px; border-top: 1px solid var(--hairline-color); }
+  .storage .part[aria-current], .storage .part:hover { background: var(--darkened-bg); box-shadow: inset 3px 0 #b3213b; }
+  .storage .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .storage .locations { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,130px),1fr)); gap: 8px; }
+  .storage .locations div, .storage .preview, .storage .problem { padding: 14px; background: var(--darkened-bg); border-radius: 8px; }
+  .storage .locations strong { display: block; margin-top: 5px; font-size: 22px; }
+  .storage .pair { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+  .storage .problem { border-left: 4px solid var(--error-fg); }
+  .storage summary { cursor: pointer; font-size: 14px; font-weight: 600; padding: 10px 0; }
+  .storage .wide { grid-column: 1 / -1; }
+  .storage .history .entry { padding-inline: 0; }
+  .storage [hidden] { display: none; }
+  @media(max-width: 1050px) {
+    .storage .columns { grid-template-columns: minmax(0,1fr); }
+    .storage .part-list { max-height: 240px; overflow-y: auto; }
+  }
+  @media(max-width: 550px) {
+    .storage .panel { padding: 12px; }
+    .storage .pair { grid-template-columns: 1fr; }
+    .storage :is(select,input) { font-size: 16px; }
+  }
+</style>
+{% endblock %}
+{% block content_title %}{% endblock %}
+{% block content %}
+{% include "core/workshop_nav.html" %}
+<main class="storage" aria-labelledby="storage-title">
+  <div class="bar">
+    <h1 id="storage-title">창고 재고 이동·실사</h1>
+    <form method="get" class="flex">
+      <select name="partner" aria-label="업체">{% for item in shops %}<option value="{{ item.pk }}"{% if item == shop %} selected{% endif %}>{{ item }}</option>{% endfor %}</select>
+      <button class="secondary">업체 조회</button>
+    </form>
+  </div>
+  <p class="mute">매입과 정비 출고, 수동 입출고는 기본창고에서 처리합니다. 다른 창고의 부품을 사용할 때는 먼저 기본창고로 옮겨 주세요.</p>
+  <div class="columns">
+    <section class="panel stack parts" aria-label="부품 찾기">
+      <div class="bar"><h2>부품 {{ page.paginator.count|comma }}종</h2>
+        <a href="{% url 'partner_admin:core_partnerpart_add' %}?partner={{ shop.pk }}">부품 등록</a>
+      </div>
+      <form class="flex" method="get" role="search">
+        <input type="hidden" name="partner" value="{{ shop.pk }}">
+        <input class="grow" type="search" name="q" aria-label="부품 검색" placeholder="부품명 · 관리번호 · 부품번호" value="{{ q }}" maxlength="80">
+        <button>검색</button>
+        {% if q %}<a href="?partner={{ shop.pk }}">전체</a>{% endif %}
+      </form>
+      <div class="part-list">
+        {% for row in rows %}
+          <a class="part" href="?partner={{ shop.pk }}&amp;q={{ q|urlencode }}&amp;page={{ page.number }}&amp;part={{ row.pk }}#inventory-action"{% if row == part %} aria-current="true"{% endif %}>
+            <strong>{{ row.name }}</strong><b class="num">{{ row.stock_quantity|comma }}{{ row.unit }}</b>
+            <small>#{{ row.pk }} · {{ row.sku|default:row.part_number|default:"번호 없음" }}</small><small class="num">기본 {{ row.available|comma }}</small>
+          </a>
+        {% empty %}<p>검색된 부품이 없습니다.</p>{% endfor %}
+      </div>
+      {% if page.has_other_pages %}<nav class="bar" aria-label="부품 목록 페이지">
+        {% if page.has_previous %}<a href="?partner={{ shop.pk }}&amp;q={{ q|urlencode }}&amp;page={{ page.previous_page_number }}">이전</a>{% endif %}
+        {{ page.number }} / {{ page.paginator.num_pages }}
+        {% if page.has_next %}<a href="?partner={{ shop.pk }}&amp;q={{ q|urlencode }}&amp;page={{ page.next_page_number }}">다음</a>{% endif %}
+      </nav>{% endif %}
+      <a href="{% url 'partner_admin:core_partnerstockmovement_changelist' %}">입출고 내역 보기</a>
+    </section>
+    <div class="stack" id="inventory-action">
+      {% if problem %}<p class="problem" role="alert">{{ problem }}</p>{% endif %}
+      <section class="panel stack" aria-label="선택한 부품">
+        {% if part %}
+          <div>
+            <div class="bar"><h2>{{ part.name }}</h2><strong>총재고 {{ part.stock_quantity|comma }}{{ part.unit }}</strong></div>
+            <p class="mute">#{{ part.pk }} · {{ part.sku|default:part.part_number|default:"번호 없음" }}{% if part.location %} · {{ part.location }}{% endif %}</p>
+          </div>
+          <div class="locations">
+            {% for id, place in places.items %}<div>{{ place.name }}<strong>{{ place.quantity|comma }}<small> {{ part.unit }}</small></strong></div>{% endfor %}
+          </div>
+        {% else %}<p>부품을 선택하면 창고별 수량을 확인할 수 있습니다.</p>{% endif %}
+        {% if not preview %}
+        <details>
+          <summary>＋ 창고 등록</summary>
+          <form method="post" action="#inventory-action" class="flex">{% csrf_token %}
+            <input type="hidden" name="action" value="create"><input type="hidden" name="partner" value="{{ shop.pk }}">
+            <input type="hidden" name="part" value="{{ part.pk }}"><input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="page" value="{{ page.number }}">
+            <input required class="grow" name="name" aria-label="새 창고 이름" maxlength="60" placeholder="예) 지하 부품창고"><button class="secondary">등록</button>
+          </form>
+        </details>
+        {% endif %}
+        {% if part %}
+        <form action="#inventory-action" method="post" class="stack">{% csrf_token %}
+          <input type="hidden" name="partner" value="{{ shop.pk }}"><input type="hidden" name="part" value="{{ part.pk }}">
+          <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="page" value="{{ page.number }}">
+          {% if preview %}
+            <div class="preview stack">
+              {% if preview.kind == 'count' %}
+                <h2>실사 차이 확인</h2>
+                <p>{{ preview.source_name }} &nbsp; {{ preview.before|comma }} → {{ preview.after|comma }}{{ part.unit }}</p>
+                <strong>차이 {% if preview.delta > 0 %}+{% endif %}{{ preview.delta|comma }}{{ part.unit }} · 매장 총재고 {{ preview.total|comma }}{{ part.unit }}</strong>
+                <p class="mute">{% if preview.delta %}확정하면 차이만큼 입출고 내역에 재고 조정이 기록됩니다.{% else %}수량 변경 없이 실사 내역만 남습니다.{% endif %}</p>
+              {% else %}
+                <h2>이동 {{ preview.quantity|comma }}{{ part.unit }} 확인</h2>
+                <p>{{ preview.source_name }} &nbsp; {{ preview.before|comma }} → {{ preview.after|comma }}{{ part.unit }}</p>
+                <p>{{ preview.destination_name }} &nbsp; {{ preview.destination_after|comma }}{{ part.unit }} 보유 예정</p>
+                <p class="mute">매장 총재고 {{ preview.total|comma }}{{ part.unit }}는 그대로 유지됩니다.</p>
+              {% endif %}
+              {% if preview.note %}<p>{{ preview.note }}</p>{% endif %}
+            </div>
+            <input type="hidden" name="action" value="confirm"><input type="hidden" name="token" value="{{ token }}">
+            <div class="bar"><a href="?partner={{ shop.pk }}&amp;q={{ q|urlencode }}&amp;page={{ page.number }}&amp;part={{ part.pk }}#inventory-action">취소</a>
+              <button>{% if preview.kind == 'move' %}이동 확정{% else %}실사 확정{% endif %}</button></div>
+          {% else %}
+            <input type="hidden" name="action" value="preview"><input type="hidden" name="version" value="{{ version }}">
+            <div class="pair">
+              <label>작업{{ form.kind }}{{ form.kind.errors }}</label>
+              <label><span id="quantity-label">이동 수량 또는 실사 수량</span>{{ form.quantity }}{{ form.quantity.errors }}</label>
+              <label>대상 창고{{ form.source }}{{ form.source.errors }}</label>
+              <label id="destination-label">도착 창고 (이동 시){{ form.destination }}{{ form.destination.errors }}</label>
+            </div>
+            <p class="mute">실사는 직접 센 전체 수량을 입력하세요. 재고가 없으면 0을 입력합니다.</p>
+            <label>메모 (선택){{ form.note }}{{ form.note.errors }}</label>
+            <button>변경 내역 확인</button>
+          {% endif %}
+        </form>
+        {% endif %}
+      </section>
+      <section class="panel history" aria-label="이동 및 실사 기록">
+        <div class="bar"><h2>이동·실사 기록</h2><small>최근 30건</small></div>
+        {% for event in events %}
+          <div class="entry">
+            <strong>{% if not part %}{{ event.part.name }} · {% endif %}{{ event.source|default:"기본창고" }}{% if event.kind == "move" %} → {{ event.destination|default:"기본창고" }}{% else %} 실사{% endif %}</strong>
+            <strong class="num">{% if event.kind == "move" %}{{ event.moved|comma }} 이동{% else %}{{ event.before|comma }} → {{ event.after|comma }}{% endif %}</strong>
+            <small class="wide">{{ event.created_at|date:"Y.m.d H:i" }} · {{ event.created_by|default:"삭제된 계정" }} · 총재고 {{ event.total_after|comma }}{{ event.part.unit }}</small>
+            {% if event.note %}<span class="wide">{{ event.note }}</span>{% endif %}
+          </div>
+        {% empty %}<p class="mute">저장한 기록이 없습니다.</p>{% endfor %}
+      </section>
+    </div>
+  </div>
+</main>
+{% if form and not preview %}
+<script>
+  (() => {
+    const kind = document.getElementById('id_kind');
+    function updateForm() {
+      const moving = kind.value === 'move';
+      document.getElementById('destination-label').hidden = !moving;
+      document.getElementById('id_destination').disabled = !moving;
+      document.getElementById('id_destination').required = moving;
+      document.getElementById('quantity-label').textContent = moving ? '이동 수량' : '실사 수량';
+      document.getElementById('id_quantity').min = moving ? 1 : 0;
+    }
+    kind.addEventListener('change', updateForm);
+    updateForm();
+  })();
+</script>
+{% endif %}
+{% endblock %}

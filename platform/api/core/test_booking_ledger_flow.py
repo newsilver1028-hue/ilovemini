@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -22,6 +23,9 @@ from .repair_knowledge import usable_cases
 @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
 class BookingLedgerFlowTests(TestCase):
     def setUp(self):
+        # TestCase reuses the same user IDs and throttle keys between tests.
+        cache.clear()
+        self.addCleanup(cache.clear)
         self.enterContext(patch("core.push._ensure_firebase", return_value=True))
         self.web = self.enterContext(patch("core.push.send_partner_web_push", return_value=0))
         self.send = self.enterContext(patch("core.push.messaging.send_each_for_multicast"))
@@ -165,6 +169,53 @@ class BookingLedgerFlowTests(TestCase):
                          [("런플랫 타이어 2짝", 340000), ("장착 공임", 40000)])
         self.app.force_authenticate(get_user_model().objects.create_user("fixture-other"))
         self.assertEqual(self.app.get(self.ledger_url).json(), [])
+
+    def test_workshop_completion_only_and_private_resource(self):
+        from .models import PartnerWorkResource
+        bay = PartnerWorkResource.objects.create(name="업체 전용 작업대", kind="bay", partner=self.shop)
+        PartnerBooking.objects.filter(pk=self.booking.pk).update(assigned_resource=bay)
+        self.estimate_and_convert()
+        owner_row, = self.app.get("/api/bookings/").json()
+        self.assertIsNone(owner_row["assigned_resource"])
+        self.assertNotIn("complete_in_erp", owner_row)
+        staff = APIClient()
+        staff.force_authenticate(self.staff)
+        detail = f"/api/bookings/{self.booking.pk}/"
+        self.assertTrue(staff.get(detail).json()["complete_in_erp"])
+        self.assertEqual(staff.get("/api/bookings/").json()[0]["assigned_resource"], bay.pk)
+        with self.captureOnCommitCallbacks(execute=True):
+            result = staff.post(detail + "respond/", {"status": "completed"}, format="json")
+        self.assertEqual(result.status_code, 409)
+        self.send.assert_not_called()
+        self.booking.refresh_from_db()
+        self.assertEqual(self.booking.status, "confirmed")
+        self.assertFalse(LedgerEntry.objects.exists())
+        self.complete_order()
+        self.assertEqual(len(self.app.get(self.ledger_url).json()), 1)
+
+    def test_handover_hides_itemized_amounts_and_descriptions(self):
+        self.estimate_and_convert()
+        self.complete_order()
+        self.ownership.ended_at = timezone.now()
+        self.ownership.save(update_fields=["ended_at"])
+        other = get_user_model().objects.create_user("new-owner")
+        VehicleOwnership.objects.create(user=other, vehicle=self.vehicle)
+        self.app.force_authenticate(other)
+        row, = self.app.get(self.ledger_url).json()
+        self.assertTrue(row["details_redacted"])
+        self.assertEqual(row["line_items"], [])
+        self.assertIsNone(row["amount_krw"])
+        self.assertNotIn("런플랫", json.dumps(row, ensure_ascii=False))
+
+    def test_cancel_removes_only_pending_estimate_actions(self):
+        estimate = ServiceEstimate.objects.create(booking=self.booking, status="sent", total_krw=20000)
+        self.assertEqual(self.app.get("/api/service-estimates/").json()[0]["id"], estimate.pk)
+        response = self.app.post(f"/api/bookings/{self.booking.pk}/cancel/",
+                                 {"cancellation_reason": "일정 변경"}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.app.get("/api/service-estimates/").json(), [])
+        estimate.refresh_from_db()
+        self.assertEqual(estimate.status, "sent")
 
     def test_declined_estimate_does_not_convert(self):
         self.estimate_and_convert("declined")

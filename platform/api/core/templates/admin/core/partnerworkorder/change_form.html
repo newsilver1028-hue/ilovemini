@@ -72,6 +72,9 @@
 
 {% block object-tools-items %}
   {% if original %}
+    {% if original.status == 'completed' %}
+      <li><a href="{% url 'partner_admin:workshop-receivables' %}?order={{ original.pk }}">미수 수납 · 내역</a></li>
+    {% endif %}
     <li><a href="{% url 'partner_admin:partner-workorder-quote' original.pk %}" target="_blank" rel="noopener">견적서 출력</a></li>
     <li><a href="{% url 'partner_admin:partner-workorder-document' original.pk 'job-card' %}" target="_blank" rel="noopener">작업지시서 출력</a></li>
     <li><a href="{% url 'partner_admin:partner-workorder-document' original.pk 'repair-statement' %}" target="_blank" rel="noopener">정비명세서 출력</a></li>

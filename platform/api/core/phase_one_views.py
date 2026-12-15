@@ -86,7 +86,10 @@ class EstimateViewSet(viewsets.GenericViewSet):
         return ServiceEstimate.objects.filter(booking__customer=self.request.user).exclude(status='draft').order_by('-created_at')
 
     def list(self, request):
-        return Response(self.get_serializer(self.get_queryset(), many=True).data)
+        rows = self.get_queryset().exclude(
+            status="sent", booking__status__in=("cancelled", "rejected", "completed"),
+        )
+        return Response(self.get_serializer(rows, many=True).data)
 
     def create(self, request):
         serializer = self.get_serializer(data=request.data)
@@ -94,6 +97,8 @@ class EstimateViewSet(viewsets.GenericViewSet):
         from .models import PartnerBooking
         with transaction.atomic():
             booking = PartnerBooking.objects.select_for_update().get(pk=serializer.validated_data['booking'].pk)
+            if booking.status not in ("requested", "confirmed"):
+                raise ValidationError("현재 견적을 보낼 수 없는 예약입니다.")
             last = ServiceEstimate.objects.filter(booking=booking).order_by('-revision').first()
             ServiceEstimate.objects.filter(booking=booking, status='sent').update(status='superseded')
             serializer.save(revision=last.revision+1 if last else 1, status='sent', total_krw=sum(item['amount_krw'] for item in serializer.validated_data['items']))

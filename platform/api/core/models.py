@@ -937,7 +937,15 @@ class PartnerStockMovement(models.Model):
         return f"{self.part.name} · {self.get_direction_display()} {self.quantity}"
 
 
+class FinancialEntries(models.QuerySet):
+    def posted(self):
+        # A voided manual receipt is retained in the receipt audit trail.
+        return self.filter(workshop_receipt__voided_at__isnull=True)
+
+
 class PartnerFinancialEntry(models.Model):
+    objects = FinancialEntries.as_manager()
+
     class Kind(models.TextChoices):
         INCOME = "income", "입금"
         EXPENSE = "expense", "경비"
@@ -968,6 +976,16 @@ class PartnerFinancialEntry(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()} · {self.category} · {self.amount_krw:,}원"
+
+
+class WorkshopReceipt(models.Model):
+    """Manual collection of a completed job. Never send this to a POS provider."""
+    entry = models.OneToOneField(PartnerFinancialEntry, related_name="workshop_receipt", on_delete=models.PROTECT)
+    operation_id = models.UUIDField(unique=True)
+    balance_after = models.PositiveIntegerField()
+    voided_at = models.DateTimeField(null=True, blank=True)
+    voided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    void_reason = models.CharField(max_length=160, blank=True)
 
 
 class PartnerPosIntegration(models.Model):
@@ -1554,3 +1572,6 @@ class CafeQuestion(models.Model):
     class Meta:
         verbose_name = verbose_name_plural = "미니박사 카페 질문 전환"
         ordering = ['-created']
+
+
+from .workshop_storage import PartnerWarehouse, WarehouseEvent, WarehouseStock  # noqa: E402, F401
