@@ -40,6 +40,9 @@ class PartnerWorkOrderForm(forms.ModelForm):
     def __init__(self, *args, request=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.request = request
+        # Django removes all editable fields when viewing a completed order.
+        if not self.fields:
+            return
         if request and is_system_admin(request):
             partner_ids = Partner.objects.filter(is_active=True).values_list("id", flat=True)
         else:
