@@ -15,6 +15,7 @@ from .ai_providers import (
     Provider,
     client_for,
     complete,
+    consent_notice,
     normalize_text,
     request_timeout,
 )
@@ -152,6 +153,33 @@ class RouterTests(SimpleTestCase):
         self.assertEqual(normalize_text(PLAIN), PLAIN)
         self.assertEqual(normalize_text(FENCED), PLAIN)
         self.assertEqual(normalize_text("```\n차량별로 달라요.\n```"), PLAIN)
+
+    def test_notice_discloses_only_routable_processors(self):
+        with patch.dict("os.environ", OPENROUTER_API_KEY="", GROQ_API_KEY=""):
+            notice = consent_notice()
+            for key in ("answer", "consent_details"):
+                self.assertIn("Google(Gemini)", notice[key])
+                self.assertIn("OpenAI", notice[key])
+                self.assertNotIn("OpenRouter", notice[key])
+                self.assertNotIn("Groq", notice[key])
+            self.assertNotIn("secret-KEY", str(notice))
+            self.assertNotIn("https://", str(notice))
+            self.assertRegex(notice["consent_version"], r"^[0-9a-f]{64}$")
+            for change in (
+                {"AI_PROVIDER_ORDER": "openai,gemini"},
+                {"GEMINI_MODEL": "updated-model"},
+                {"GEMINI_BASE_URL": "https://other.example.test"},
+            ):
+                with self.subTest(change=change), patch.dict("os.environ", change):
+                    self.assertNotEqual(consent_notice()["consent_version"], notice["consent_version"])
+            with patch.dict("os.environ", GEMINI_API_KEY="rotated"):
+                self.assertEqual(consent_notice(), notice)
+            with patch.dict("os.environ", OPENAI_MODEL="unpriced"):
+                self.assertNotIn("OpenAI", str(consent_notice()))
+                with patch.dict("os.environ", GEMINI_API_KEY=""):
+                    empty = consent_notice()
+                    self.assertNotIn("()", empty["answer"])
+                    self.assertNotIn("Google", str(empty))
 
     def test_rate_limit_then_next_provider_answers(self):
         def handler(request):

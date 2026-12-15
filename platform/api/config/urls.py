@@ -1,6 +1,7 @@
 from core.doctor_notes import Notes
 from core.cafe_question import CafeQuestionView
 from core.assistant import AssistantView, GuideView
+from core.assistant_consent import AssistantConsentView
 from core.mini_doctor import DoctorAnswer
 from core.phase_one_views import RecommendationViewSet, EstimateViewSet
 from core.season_views import SeasonBannerView
@@ -89,6 +90,7 @@ urlpatterns = [
     path("api/v2/mini-assistant/notes/", Notes.as_view()),
     path("api/v2/mini-assistant/guide/", GuideView.as_view()),
     path("api/v2/mini-assistant/turn/", AssistantView.as_view()),
+    path("api/v2/mini-assistant/consent/", AssistantConsentView.as_view()),
     path("api/mini-doctor/answer/", DoctorAnswer.as_view()),
     path("api/cafe/search/", CafeSearchView.as_view(), name="cafe_search"),
     path("api/cafe/latest/", CafeLatestView.as_view(), name="cafe_latest"),

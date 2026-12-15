@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 
 import httpx
 from django.conf import settings
+from django.utils.crypto import salted_hmac
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 
 LOG = logging.getLogger(__name__)
@@ -65,6 +66,28 @@ SPECS = {
         "model": "gpt-4o-mini",
         "paid": True,
     },
+}
+NOTICE_REVISION = "2026-12-15.1"
+PROCESSORS = {
+    "gemini": (
+        "Google(Gemini)",
+        "미국 및 Google 시설 운영 국가. 무료 등급에서는 질문과 답변을 보관하고 "
+        "제품 개선에 사용할 수 있어요. 유료 등급은 약관과 계정 설정에 따라 달라요.",
+    ),
+    "openrouter": (
+        "OpenRouter 및 상위 모델 제공자",
+        "미국 및 상위 제공자의 처리 국가. 무료 모델은 질문과 답변을 보관하고 "
+        "서비스 개선에 사용할 수 있으며 상위 제공자의 정책도 적용돼요.",
+    ),
+    "groq": (
+        "Groq",
+        "미국. 무료 등급에서는 질문과 답변을 보관하고 서비스 운영·보안·품질 개선에 사용할 수 있어요.",
+    ),
+    "openai": (
+        "OpenAI",
+        "미국. 남용 모니터링 기록에 질문과 답변을 최대 30일 보관할 수 있어요. "
+        "법령이나 피해 방지를 위해 더 오래 보관할 수 있어요.",
+    ),
 }
 _FENCE = re.compile(
     r"^```(?:json|markdown|md|text|txt)?[^\n]*\n?(.*?)\n?```$",
@@ -158,6 +181,46 @@ def iter_providers():
             )
         )
     return providers
+
+
+def consent_notice() -> dict:
+    """Public notice version changes with the disclosure or active routing."""
+    from .assistant_budget import openai_priced
+
+    routes = [
+        (p.name, p.model, p.base_url)
+        for p in iter_providers()
+        if p.api_key and (not p.paid or openai_priced())
+    ]
+    processors = [PROCESSORS[name] for name, _, _ in routes]
+    if processors:
+        names = ", ".join(name for name, _ in processors)
+        answer = (
+            f"미니박사가 질문과 차종, 최근 대화 일부를 외부 AI 업체인 {names}에 보내도 될까요? "
+            "국외 이전에 동의하지 않아도 무료 안내를 이용할 수 있어요."
+        )
+        details = (
+            "AI 상담을 요청하면 답변 생성을 위해 질문 원문, 차종·세대·연식, "
+            "최근 대화 최대 2회분을 암호화해 국외로 전송해요."
+        )
+        if len(processors) > 1:
+            details += " 응답이 없으면 다음 업체에 같은 내용을 보낼 수 있어요."
+        details += "\n\n" + "\n".join(f"• {name} — {note}" for name, note in processors)
+        details += (
+            "\n\n동의를 거부하면 외부 AI 상담만 제한되고 "
+            "무료 안내와 차계부 조회는 계속 이용할 수 있어요."
+        )
+    else:
+        answer = "지금은 연결된 외부 AI 업체가 없어요."
+        details = "국외 이전 없이 무료 안내와 차계부 조회를 이용할 수 있어요."
+
+    scope = json.dumps([NOTICE_REVISION, routes, answer, details])
+    version = salted_hmac("mini.consent.version", scope, algorithm="sha256").hexdigest()
+    return {
+        "answer": answer,
+        "consent_version": version,
+        "consent_details": details,
+    }
 
 
 def any_configured():

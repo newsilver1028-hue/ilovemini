@@ -11,6 +11,7 @@ from rest_framework.throttling import UserRateThrottle, SimpleRateThrottle
 from rest_framework.views import APIView
 
 from .assistant_cafe import with_cafe
+from .assistant_consent import consent_status
 from .assistant_guides import guide, roof_help, followup
 from .assistant_quotes import estimate, continue_quote
 from .assistant_safety import is_dangerous, safety_reply, shop_reply
@@ -51,7 +52,7 @@ class Turn(serializers.Serializer):
         min_value=1, max_value=2**63 - 1, required=False
     )
     context = serializers.CharField(required=False, max_length=16000, allow_blank=True)
-    consent = serializers.BooleanField(default=False)
+    consent = serializers.BooleanField(required=False)
     guide_only = serializers.BooleanField(default=False)
 
 
@@ -342,22 +343,18 @@ class AssistantView(APIView):
             != last_detail
         )
         initial_quote = quote and merged == q and not is_detail
-        if not reply or (initial_quote and enabled(user) and not d["guide_only"]):
-            if not enabled(user):
-                reply = result(
+        if not reply or initial_quote:
+            available = not d["guide_only"] and enabled(user)
+            # Older clients can approve only this turn. Never save that choice.
+            status = consent_status(user) if available and not d.get("consent") else None
+            if not available:
+                # A quote remains useful without the optional AI explanation.
+                reply = quote or result(
                     "offline",
                     "지금은 AI 상담을 이용할 수 없어요. 차량과 증상을 구체적으로 적어 주시면 기본 가이드에서 다시 찾아볼게요.",
                 )
-            elif not d["consent"]:
-                reply = result(
-                    "consent",
-                    "미니박사 AI 상담은 질문과 차종, 최근 대화 일부를 개인정보 처리방침에 적힌 "
-                    "AI 처리자(Google, OpenRouter와 그 상위 모델 제공자, Groq, OpenAI) 중 "
-                    "응답 가능한 곳에 보냅니다. 앞선 처리자가 답하지 못하면 같은 내용이 "
-                    "다음 처리자에게 전달될 수 있습니다. "
-                    "개인정보 처리방침의 국외 이전에 동의한 뒤에 이용할 수 있어요. "
-                    "동의하지 않아도 무료 가이드는 그대로 쓸 수 있습니다.",
-                )
+            elif status is not None and not d.get("consent", status["accepted"]):
+                reply = {**result("consent", status["answer"]), **status}
             else:
                 payload = prompt(q, history, car, quote)
                 if not payload:

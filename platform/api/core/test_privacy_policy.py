@@ -29,6 +29,8 @@ class PrivacyPolicyPageTests(SimpleTestCase):
         self.assertContains(response, "보장하지 않습니다")
         self.assertContains(response, "https://cafe.naver.com/minilover")
         self.assertContains(response, "국외 이전")
+        self.assertContains(response, "미니박사 AI 상담 설정")
+        self.assertContains(response, "철회 또는 탈퇴 시까지")
         self.assertContains(response, "store=false")
         self.assertNotContains(response, "gemini-2.5-flash")
         self.assertNotContains(response, "gemini-3.1-flash-lite")

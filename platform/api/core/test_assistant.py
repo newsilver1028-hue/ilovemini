@@ -9,11 +9,12 @@ from django.core.cache import cache
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .ai_providers import Completion
+from .ai_providers import Completion, consent_notice
 from .assistant_budget import quota, reservation, reserve, settle, token_cost
 from .models import (
     AssistantCall,
     AssistantMonth,
+    MemberConsent,
     Vehicle,
     VehicleOwnership,
     LedgerEntry,
@@ -65,11 +66,101 @@ class AssistantTest(TestCase):
         self.addCleanup(endpoint.stop)
 
     def ask(self, q="미니 루프랙을 선택하려면?", **extra):
-        return self.api.post(
-            URL,
-            dict({"request_id": str(uuid4()), "question": q, "consent": True}, **extra),
-            format="json",
+        body = {"request_id": str(uuid4()), "question": q, "consent": True, **extra}
+        if body["consent"] is None:  # Omitted on normal turns in the current app.
+            del body["consent"]
+        return self.api.post(URL, body, format="json")
+
+    def test_optional_consent_across_devices_and_withdrawal(self):
+        url = URL.replace("turn", "consent")
+        public = APIClient()
+        disclosure = public.get(url)
+        self.assertEqual(disclosure.status_code, 200)
+        self.assertIn("no-store", disclosure["Cache-Control"])
+        self.assertFalse(disclosure.json()["accepted"])
+        version = disclosure.json()["consent_version"]
+        body = {"accepted": True, "consent_version": version}
+        self.assertIn(public.put(url, body, format="json").status_code, (401, 403))
+        now = timezone.now()
+        record = MemberConsent.objects.create(
+            user=self.user, terms_accepted_at=now, privacy_accepted_at=now
         )
+        self.assertFalse(self.api.get(url).json()["accepted"])
+        for invalid in ({"accepted": "true"}, {}, {"accepted": 1}):
+            self.assertEqual(self.api.put(url, invalid, format="json").status_code, 400)
+        self.assertEqual(self.api.put(url, {"accepted": True}, format="json").status_code, 409)
+        self.assertEqual(self.ask(consent=None).json()["kind"], "consent")
+        self.assertFalse(AssistantCall.objects.exists())
+        self.remote.assert_not_called()
+        self.assertTrue(self.api.put(url, body, format="json").json()["accepted"])
+        record.refresh_from_db()
+        self.assertIsNotNone(record.ai_accepted_at)
+        device = APIClient()
+        device.force_authenticate(self.user)
+        self.assertTrue(device.get(url).json()["accepted"])
+        self.assertEqual(self.ask(consent=None).json()["kind"], "ai")
+        self.assertEqual(self.ask(consent=None).json()["kind"], "ai")
+        self.assertEqual(self.remote.call_count, 2)
+        with patch.dict("os.environ", OPENAI_MODEL="changed"):
+            self.assertFalse(device.get(url).json()["accepted"])
+            self.assertEqual(device.put(url, body, format="json").status_code, 409)
+            self.assertFalse(device.put(url, {"accepted": False}, format="json").json()["accepted"])
+        self.assertFalse(self.api.get(url).json()["accepted"])
+        self.assertEqual(self.ask(consent=None).json()["kind"], "consent")
+        self.assertEqual(self.remote.call_count, 2)
+        record.refresh_from_db()
+        self.assertIsNone(record.ai_notice_version)
+        self.assertIsNone(record.ai_accepted_at)
+
+    def test_one_turn_consent_never_changes_membership(self):
+        now = timezone.now()
+        record = MemberConsent.objects.create(
+            user=self.user, terms_accepted_at=now, privacy_accepted_at=now
+        )
+        notice = self.ask(consent=None).json()
+        self.assertEqual(notice["kind"], "consent")
+        self.assertFalse(notice["accepted"])
+        self.assertFalse(notice["charged"])
+        self.assertEqual(notice["consent_version"], consent_notice()["consent_version"])
+        self.assertIn("국외 이전", notice["answer"])
+        self.assertTrue(notice["consent_details"])
+        self.assertEqual(self.ask(consent=True).json()["kind"], "ai")
+        record.refresh_from_db()
+        self.assertIsNone(record.ai_accepted_at)
+        self.assertIsNone(record.ai_notice_version)
+        self.assertEqual(self.ask(consent=None).json()["kind"], "consent")
+        self.remote.assert_called_once()
+
+    def test_member_consent_respects_explicit_refusal_and_changed_route(self):
+        now = timezone.now()
+        version = consent_notice()["consent_version"]
+        MemberConsent.objects.create(
+            user=self.user, terms_accepted_at=now, privacy_accepted_at=now,
+            ai_accepted_at=now, ai_notice_version=version,
+        )
+        self.assertEqual(self.ask(consent=None).json()["kind"], "ai")
+        self.assertEqual(self.ask(consent=False).json()["kind"], "consent")
+        with patch.dict("os.environ", OPENAI_BASE_URL="https://new.example.test/v1"):
+            notice = self.ask("타이어 교체 비용", consent=None).json()
+        self.assertEqual(notice["kind"], "consent")
+        self.assertNotEqual(notice["consent_version"], version)
+        self.assertFalse(notice["accepted"])
+        self.assertTrue(notice["preview"])
+        self.assertFalse(notice["charged"])
+        with patch.dict("os.environ", MINI_ASSISTANT_PUBLIC="1"):
+            self.api.force_authenticate(self.other)
+            self.assertEqual(self.ask(consent=None).json()["kind"], "consent")
+        self.assertEqual(AssistantCall.objects.count(), 1)
+        self.remote.assert_called_once()
+
+    def test_guide_only_cannot_call_ai_even_with_one_turn_consent(self):
+        reply = self.ask(consent=True, guide_only=True).json()
+        self.assertFalse(reply["charged"])
+        quote = self.ask("타이어 교체 비용", guide_only=True).json()
+        self.assertEqual(quote["kind"], "quote")
+        self.assertFalse(quote["charged"])
+        self.assertFalse(AssistantCall.objects.exists())
+        self.remote.assert_not_called()
 
     def test_notes_and_feedback(self):
         from .models import DoctorReview, DoctorNote

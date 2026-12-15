@@ -1164,6 +1164,8 @@ class MemberConsent(models.Model):
     terms_accepted_at = models.DateTimeField()
     privacy_accepted_at = models.DateTimeField()
     marketing_opt_in = models.BooleanField(default=False)
+    ai_accepted_at = models.DateTimeField(null=True, blank=True, editable=False)
+    ai_notice_version = models.CharField(max_length=64, null=True, blank=True, editable=False)
 
 
 class AppContent(models.Model):
