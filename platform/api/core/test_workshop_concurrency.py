@@ -1,3 +1,4 @@
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
@@ -11,6 +12,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from .models import (Partner, PartnerBooking, PartnerStaff, PartnerWorkOrder, PartnerWorkResource,
+                     PartnerPayment, PartnerPosIntegration, WorkshopReceipt,
                      Vehicle, VehicleOwnership)
 
 
@@ -77,3 +79,48 @@ class WorkshopConcurrencyTests(TransactionTestCase):
             self.assertEqual(sorted(self.race(book)), [201, 400])
         notify.assert_called_once()
         self.assertEqual(PartnerBooking.objects.count(), 1)
+
+    def payment_fixture(self):
+        job = PartnerWorkOrder.objects.create(partner=self.shop, status="completed",
+            completed_at=timezone.now(), final_total_krw=50000)
+        PartnerPosIntegration.objects.create(partner=self.shop, is_active=True,
+            token_hash=hashlib.sha256(b"concurrency-test").hexdigest())
+
+        def pay(index, event_id):
+            return self.browsers[index].post(reverse("partner_pos_event"), {
+                "work_order_id": job.pk, "event_id": event_id, "status": "approved",
+                "method": "card", "amount_krw": 50000,
+            }, content_type="application/json", HTTP_AUTHORIZATION="Bearer concurrency-test")
+        return job, pay
+
+    def test_racing_pos_duplicate_and_different_ids(self):
+        job, pay = self.payment_fixture()
+        responses = self.race(lambda i: pay(i, "single-approval"))
+        self.assertEqual(sorted(r.json()["duplicate"] for r in responses), [False, True])
+        self.assertEqual(PartnerPayment.objects.count(), 1)
+        job.refresh_from_db()
+        self.assertEqual(job.paid_amount_krw, 50000)
+
+    def test_competing_approvals_do_not_exceed_balance(self):
+        job, pay = self.payment_fixture()
+        statuses = self.race(lambda i: pay(i, f"sale-{i}").status_code)
+        self.assertEqual(sorted(statuses), [200, 409])
+        self.assertEqual(PartnerPayment.objects.count(), 1)
+        job.refresh_from_db()
+        self.assertEqual(job.paid_amount_krw, 50000)
+
+    def test_concurrent_manual_and_pos_collection(self):
+        job, pay = self.payment_fixture()
+        url = reverse("partner_admin:workshop-receivables")
+        token = self.browsers[1].get(url, {"order": job.pk}).context["token"]
+        def receive(i):
+            if i == 0:
+                return pay(i, "terminal").status_code
+            return self.browsers[i].post(url, dict(action="record", token=token,
+                method="card", amount=50000, verified="on")).status_code
+        pos, manual = self.race(receive)
+        self.assertIn(pos, (200, 409))
+        self.assertEqual(manual, 302)
+        self.assertEqual(PartnerPayment.objects.count() + WorkshopReceipt.objects.count(), 1)
+        job.refresh_from_db()
+        self.assertEqual(job.paid_amount_krw, 50000)

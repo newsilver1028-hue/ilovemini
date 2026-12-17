@@ -4,6 +4,14 @@
   <div class="help" role="note" style="margin:0 0 18px;padding:14px 18px;border-left:4px solid #c82036;background:#f7f7f8;color:#26272a">
     <strong>연동 방식 안내</strong>
     <p style="margin:6px 0 0">이 기능은 표준 웹훅 수신기입니다. POS/VAN 제공사 이름만 입력해도 토스·네이버 POS와 자동 연결되는 것은 아닙니다. 실제 결제 동기화에는 해당 단말기 또는 POS 프로그램이 이 서버 규격으로 승인·취소 이벤트를 전송하도록 별도 설정해야 합니다. 카드 결제 승인 기능은 포함하지 않습니다.</p>
+    <p>외부 연동료와 부담 주체는 미정입니다. 승인 매장의 프로그램 이용료는 월 0원입니다.</p>
+    <strong>수납과 취소 처리 기준</strong>
+    <ul>
+      <li>정비 완료 후 현장 미수 잔액까지만 반영합니다. 앱 선결제 건은 별도 승인된 추가 작업만 <code>extra_only=true</code>로 보내세요.</li>
+      <li>수기 수납과 같은 수단·금액이면 먼저 대조하세요. 실제 별개 거래로 확인한 경우에만 <code>separate_payment=true</code>로 다시 보냅니다. 잔액을 초과할 수 없습니다.</li>
+      <li>제공사 이름을 변경해도 같은 매장에서 거래번호를 재사용할 수 없습니다. 전액 취소에는 원거래 번호와 실제 취소 시각 <code>cancelled_at</code>을 보내세요. 취소일의 마감액이 달라지면 해당 일자를 다시 마감합니다.</li>
+      <li>409 응답은 장부에 반영되지 않습니다. 단말기 거래 내역과 장부를 대조하세요. 장부 반영 거절로 실제 결제가 취소되지는 않습니다.</li>
+    </ul>
   </div>
 {% endblock %}
 {% block object-tools-items %}

@@ -1046,7 +1046,7 @@ class PartnerPayment(models.Model):
         verbose_name = "POS 결제 내역"
         verbose_name_plural = "POS 결제 내역"
         ordering = ["-paid_at", "-pk"]
-        constraints = [models.UniqueConstraint(fields=["partner", "provider_name", "provider_transaction_id"], name="unique_partner_pos_transaction")]
+        constraints = [models.UniqueConstraint(fields=["partner", "provider_transaction_id"], name="unique_shop_pos_event")]
         indexes = [models.Index(fields=["partner", "paid_at"], name="partner_payment_day_idx")]
 
     def __str__(self):

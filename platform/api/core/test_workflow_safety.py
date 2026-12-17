@@ -65,7 +65,8 @@ class WorkflowSafetyTests(TestCase):
 
     def test_partial_refund_rejected_and_full_refund_preserves_historical_sales(self):
         token='qa-no-real-provider';PartnerPosIntegration.objects.create(partner=self.partner,provider_name='QA',is_active=True,token_hash=hashlib.sha256(token.encode()).hexdigest())
-        order=PartnerWorkOrder.objects.create(partner=self.partner,paid_amount_krw=5000,final_total_krw=105000)
+        order=PartnerWorkOrder.objects.create(partner=self.partner,paid_amount_krw=5000,final_total_krw=105000,
+            status='completed',completed_at=timezone.now()-timedelta(days=2))
         yesterday=timezone.now()-timedelta(days=1)
         oldclose=PartnerDailyClose.objects.create(partner=self.partner,business_date=timezone.localdate(yesterday),counted_card_krw=100000)
         todayclose=PartnerDailyClose.objects.create(partner=self.partner,business_date=timezone.localdate())
