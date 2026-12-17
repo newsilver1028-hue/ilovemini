@@ -1,4 +1,6 @@
 from django.db import transaction
+from django.core.exceptions import ValidationError as ItemError
+from .estimate_items import estimate_items
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers, permissions, viewsets
@@ -70,12 +72,17 @@ class EstimateSerializer(serializers.ModelSerializer):
             raise PermissionDenied('해당 업체 예약 담당자만 견적을 작성할 수 있습니다.')
         if booking.status not in ['requested','confirmed']:
             raise ValidationError('진행 가능한 예약에만 견적을 작성할 수 있습니다.')
-        items = data.get('items')
-        if not isinstance(items,list) or not 1 <= len(items) <= 50:
-            raise ValidationError('견적 항목을 1~50개 입력해 주세요.')
-        for item in items:
-            if not isinstance(item,dict) or not isinstance(item.get('title'),str) or not item['title'].strip() or len(item['title'])>160 or type(item.get('amount_krw')) is not int or not 0 <= item['amount_krw'] <= 100000000:
-                raise ValidationError('각 항목의 작업명과 올바른 금액을 입력해 주세요.')
+        try:
+            data["items"] = estimate_items(data.get("items"), booking.partner_id)
+        except ItemError as error:
+            raise ValidationError({"items": error.messages})
+        return data
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Inventory identifiers belong to the workshop, not the member receipt.
+        data["items"] = [{k: v for k, v in row.items() if k not in ("part_id", "part")}
+                         for row in data.get("items") or [] if isinstance(row, dict)]
         return data
 
 class EstimateViewSet(viewsets.GenericViewSet):

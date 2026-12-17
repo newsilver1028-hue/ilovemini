@@ -1,0 +1,8 @@
+<div class="work-order-qr">
+  <label>회원 차량 QR
+    <input name="vehicle_qr" type="password" autocomplete="off" maxlength="80" placeholder="QR 리더기 입력 또는 붙여넣기"{% if required %} required{% endif %}>
+  </label>
+  <button type="button" class="button qr-scan" hidden>카메라로 읽기</button>
+  <video hidden muted playsinline style="max-width:100%;width:320px;height:auto"></video>
+  <small role="status">카메라가 지원되지 않으면 QR 리더기를 사용하세요.</small>
+</div>

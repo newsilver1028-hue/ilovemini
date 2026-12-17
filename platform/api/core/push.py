@@ -123,7 +123,7 @@ def send_booking_notification(booking):
     if not _ensure_firebase():
         return sent
     user_ids = PartnerStaff.objects.filter(
-        partner=booking.partner, is_active=True, can_manage_bookings=True,
+        partner=booking.partner, is_active=True, can_manage_bookings=True, user__is_active=True, partner__is_active=True,
     ).values_list("user_id", flat=True)
     devices = list(get_user_model().objects.filter(pk__in=user_ids).values_list("push_devices__installation_id", flat=True))
     devices = [value for value in devices if value]
@@ -183,7 +183,7 @@ def send_booking_cancel_notification(booking):
     if not _ensure_firebase():
         return sent
     user_ids = PartnerStaff.objects.filter(
-        partner=booking.partner, is_active=True, can_manage_bookings=True,
+        partner=booking.partner, is_active=True, can_manage_bookings=True, user__is_active=True, partner__is_active=True,
     ).values_list("user_id", flat=True)
     devices = list(get_user_model().objects.filter(pk__in=user_ids).values_list("push_devices__installation_id", flat=True))
     devices = [value for value in devices if value]

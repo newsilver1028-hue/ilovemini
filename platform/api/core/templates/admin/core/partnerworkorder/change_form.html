@@ -86,6 +86,27 @@
 
 {% block form_top %}
   {{ block.super }}
+  {% if show_intake_qr %}
+    <details class="module aligned" style="padding:12px">
+      <summary>방문 고객 차량 QR 연결 · 앱 예약이 없는 경우</summary>
+      <p>회원 앱의 차량 QR을 읽고 아래 차량번호에 실물 번호판을 입력하세요. 저장할 때 두 값과 현재 등록 상태를 대조합니다.</p>
+      {% include "core/vehicle_qr_input.html" %}
+      <script src="{% static 'core/work_order_qr.js' %}" defer></script>
+    </details>
+  {% elif original.intake_ownership_id %}
+    <p>방문 고객 차량 QR 연결 완료 · 정비기록 발급 시 현재 차량 등록을 다시 확인합니다.</p>
+  {% endif %}
+  {% if original.status == "completed" %}
+    {% if original.verified_entry_id %}
+      <p>인증 정비기록 발급 완료</p>
+    {% elif original.plate_number or original.vehicle_id %}
+      {% if can_certify %}
+        <p><a href="{% url 'partner_admin:workorder-verifications' %}?q={{ original.pk }}">정비기록 인증 대기에서 확인</a></p>
+      {% else %}
+        <p>정비기록 발급은 업체 인증 담당자에게 요청하세요.</p>
+      {% endif %}
+    {% endif %}
+  {% endif %}
   {% if original %}<input type="hidden" name="_work_order_version" value="{{ original.updated_at|date:'c' }}">{% endif %}
   <nav class="order-jump" aria-label="작업지시 항목 바로가기">
     <a href="#fieldset-0-0-heading">접수</a>

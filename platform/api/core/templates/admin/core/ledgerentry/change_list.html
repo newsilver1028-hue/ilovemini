@@ -3,6 +3,7 @@
 {% block bodyclass %}{{ block.super }} partner-ledger-list{% endblock %}
 
 {% block object-tools-items %}
+{% if is_partner_admin %}<li><a href="{% url 'partner_admin:workorder-verifications' %}">정비기록 인증 대기</a></li>{% endif %}
 <li><a class="mini-export-link" href="{% url 'partner_admin:partner-maintenance-export' %}">정비 관리대장 엑셀 다운로드</a></li>
 {{ block.super }}
 {% endblock %}

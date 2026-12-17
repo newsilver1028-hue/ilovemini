@@ -179,7 +179,7 @@ class ApiAccessTests(TestCase):
         shop = Partner.objects.create(name="권한 예약업체", is_active=True)
         other_shop = Partner.objects.create(name="다른 예약업체", is_active=True)
         booking = PartnerBooking.objects.create(customer=self.member, partner=shop,
-            scheduled_at=timezone.now() + timedelta(days=1), service_type="정비")
+            scheduled_at=(timezone.localtime() + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0), service_type="정비")
         shop_user = User.objects.create_user(username="booking-shop", password="Long-test-password-789")
         other_user = User.objects.create_user(username="other-booking-shop", password="Long-test-password-789")
         PartnerStaff.objects.create(user=shop_user, partner=shop, can_manage_bookings=True, is_active=True)

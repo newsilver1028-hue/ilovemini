@@ -2,12 +2,16 @@ from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin.widgets import AdminDateWidget
 from django.db import transaction
-from django.core.exceptions import PermissionDenied
-from django.urls import reverse
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import JsonResponse
+from django.db.models import Q
+from django.urls import reverse, path
+from django.views.decorators.http import require_GET
 from django.shortcuts import get_object_or_404, redirect
 from django.utils.html import format_html
 from .models import ServiceEstimate, MaintenanceRecommendation, PartnerBooking, LedgerEntry, VehicleOwnership, PartnerStaff
-from .models import PartnerWorkOrder, PartnerWorkOrderLine
+from .models import PartnerPart, PartnerWorkOrder, PartnerWorkOrderLine
+from .estimate_items import estimate_items
 from .phase_one_views import EstimateSerializer, RecommendationSerializer
 
 class EstimateItemsWidget(forms.Textarea):
@@ -26,7 +30,12 @@ class PhaseOneForm(forms.ModelForm):
             if payload.get(name): payload[name] = payload[name].isoformat()
         serializer = serializer_type(data=payload, context={'request': self.request})
         if not serializer.is_valid():
+            if 'items' in serializer.errors:
+                self.add_error('items', forms.ValidationError([str(e) for e in serializer.errors['items']]))
+                return data
             raise forms.ValidationError(str(serializer.errors))
+        if self._meta.model is ServiceEstimate:
+            data['items'] = serializer.validated_data['items']
         return data
 
 class EstimateForm(PhaseOneForm):
@@ -100,6 +109,35 @@ class EstimateAdmin(PhaseOneAdmin):
 
     actions = None
 
+    def get_urls(self):
+        return [path("parts/", self.admin_site.admin_view(require_GET(self.part_choices)),
+                     name="core_serviceestimate_parts")] + super().get_urls()
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        if "items" in form.base_fields:
+            form.base_fields["items"].widget.attrs["data-parts-url"] = reverse(
+                f"{self.admin_site.name}:core_serviceestimate_parts")
+        return form
+
+    def part_choices(self, request):
+        if not self.has_add_permission(request):
+            raise PermissionDenied
+        raw = request.GET.get("booking", "")
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 18:
+            return JsonResponse({"parts": []})
+        bookings = PartnerBooking.objects.filter(partner__is_active=True, status__in=("confirmed", "requested"))
+        if not request.user.is_superuser:
+            bookings = bookings.filter(partner_id__in=self.allowed_partners(request))
+        booking = get_object_or_404(bookings, pk=raw)
+        parts = PartnerPart.objects.filter(partner_id=booking.partner_id, is_active=True)
+        term = request.GET.get("q", "").strip()[:100]
+        if term:
+            parts = parts.filter(Q(name__icontains=term) | Q(sku__icontains=term) | Q(part_number__icontains=term))
+        rows = list(parts.order_by("name", "pk").values(
+            "id", "name", "sku", "part_number", "sale_price_krw", "unit", "stock_quantity")[:51])
+        return JsonResponse({"parts": rows[:50], "more": len(rows) > 50})
+
     def get_queryset(self, request):
         return super().get_queryset(request).select_related("booking__partner", "booking__work_order")
 
@@ -144,6 +182,14 @@ class EstimateAdmin(PhaseOneAdmin):
                 if booking.status not in (PartnerBooking.Status.REQUESTED, PartnerBooking.Status.CONFIRMED) or estimate.status in ("declined", "superseded"):
                     self.message_user(request, "진행 가능한 예약의 유효한 견적만 전환할 수 있습니다.", messages.WARNING)
                     return
+                try:
+                    items = estimate_items(estimate.items, booking.partner_id, lock=True)
+                except ValidationError as error:
+                    self.message_user(request, error.messages[0], messages.ERROR)
+                    return
+                if sum(item["amount_krw"] for item in items) != estimate.total_krw:
+                    self.message_user(request, "항목 합계와 견적 총액이 달라 작업지시를 만들지 않았습니다.", messages.ERROR)
+                    return
                 vehicle = booking.vehicle
                 order = PartnerWorkOrder.objects.create(
                     partner=booking.partner, booking=booking, vehicle=vehicle,
@@ -158,11 +204,12 @@ class EstimateAdmin(PhaseOneAdmin):
                 )
                 PartnerWorkOrderLine.objects.bulk_create([
                     PartnerWorkOrderLine(
-                        work_order=order, kind=PartnerWorkOrderLine.Kind.OTHER,
-                        description=item["title"], quantity=1,
-                        unit_price_krw=item["amount_krw"], sort_order=index,
+                        work_order=order, kind=item.get("kind", PartnerWorkOrderLine.Kind.OTHER),
+                        part_id=item.get("part_id"), unit=item.get("unit", ""),
+                        description=item["title"], quantity=item.get("quantity", 1),
+                        unit_price_krw=item.get("unit_price_krw", item["amount_krw"]), sort_order=index,
                     )
-                    for index, item in enumerate(estimate.items)
+                    for index, item in enumerate(items)
                 ])
                 self.message_user(request, "차량 정보와 견적 항목을 작업지시로 옮겼습니다.", messages.SUCCESS)
             else:

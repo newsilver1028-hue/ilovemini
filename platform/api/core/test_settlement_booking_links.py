@@ -17,6 +17,16 @@ class SettlementBookingLinkTests(TestCase):
             "id": row.pk, "action": action, "verified": "on",
         })
 
+    def test_settlement_cannot_bypass_received_work_order(self):
+        from .models import PartnerWorkOrder
+        booking = self.booking()
+        PartnerWorkOrder.objects.create(booking=booking, partner=self.partner, status="in_progress")
+        row = Entry.objects.create(partner=self.partner, booking=booking, reference="um-test", labor=44000)
+        self.assertContains(self.post_action(row, "due"), "작업지시에서 완료", status_code=409)
+        row.refresh_from_db()
+        booking.refresh_from_db()
+        self.assertEqual((row.state, booking.status), ("open", "confirmed"))
+
     def test_unlinked_um_order_cannot_be_advanced_or_voided(self):
         row = Entry.objects.create(partner=self.partner, reference="um-test", labor=44000)
         for state, action in (("open", "due"), ("open", "void"), ("due", "received")):

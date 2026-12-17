@@ -15,6 +15,7 @@
     {% if partner_dashboard.can_manage_work %}<div class="workshop-header-actions"><a id="oil-total" class="workshop-queue-open" href="{% url 'partner_admin:package-settlements' %}">선결제 정산 · 예정 {{ partner_dashboard.prepaid_expected|comma }}원</a><a class="workshop-queue-open" href="{{ kakao_channel_settings_url }}">카카오톡 채널 설정</a><a class="workshop-primary-action" href="{% url 'partner_admin:core_partnerworkorder_add' %}">＋ 정비 접수</a></div>{% endif %}
   </header>
   {% if partner_dashboard.can_manage_work %}
+  {% include "core/desk_alert.html" %}
   {% include "core/workshop_nav.html" %}
   <form class="desk-search" action="{% url 'partner_admin:core_partnerworkorder_changelist' %}" method="get" role="search">
     <label class="visually-hidden" for="desk-query">차량번호, 고객명, 연락처, 정비사 또는 작업 번호</label>
@@ -188,7 +189,9 @@
     <a href="{% url 'partner_admin:core_partnervehicle_changelist' %}"><span>차량 대장</span><strong>차량번호·차종·주행거리 이력 관리</strong></a>
     <a href="{% url 'partner_admin:core_serviceestimate_changelist' %}"><span>견적</span><strong>견적 확인 및 출력</strong></a>
     {% endif %}
-    {% if partner_dashboard.can_verify_records %}<a href="{% url 'partner_admin:core_ledgerentry_changelist' %}"><span>정비 이력</span><strong>인증 기록과 증빙 확인</strong></a>{% endif %}
+    {% if partner_dashboard.can_verify_records %}
+    <a href="{% url 'partner_admin:workorder-verifications' %}"><span>정비기록 인증 대기</span><strong>완료 작업 확인 · 현장 QR 연결</strong></a>
+    <a href="{% url 'partner_admin:core_ledgerentry_changelist' %}"><span>정비 이력</span><strong>인증 기록과 증빙 확인</strong></a>{% endif %}
     {% if partner_dashboard.can_manage_work %}
     <a href="{% url 'partner_admin:core_partnerpart_changelist' %}"><span>부품·재고</span><strong>부품 단가, 현재고, 재주문 기준</strong></a>
     <a href="{% url 'partner_admin:core_partnersupplier_changelist' %}"><span>거래처</span><strong>부품 공급처와 담당자 관리</strong></a>

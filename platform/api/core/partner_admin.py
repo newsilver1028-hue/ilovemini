@@ -14,6 +14,7 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.cache import never_cache
 from django.conf import settings
 from datetime import datetime, time, timedelta
+from .workshop_assignment import booking_keys, booking_label, lock_shop, reserved_intervals, sync_calendar_assignment
 
 from .models import (
     LedgerEntry,
@@ -83,7 +84,8 @@ class PartnerAdminSite(AdminSite):
 
     def login(self, request, extra_context=None):
         extra_context = dict(extra_context or {})
-        extra_context["partner_login_options"] = Partner.objects.filter(is_active=True)
+        extra_context["partner_login_options"] = Partner.objects.filter(is_active=True).order_by("name", "branch_label")
+        extra_context["selected_partner"] = request.GET.get("partner_id", "")
         return super().login(request, extra_context)
 
     def each_context(self, request):
@@ -133,12 +135,18 @@ class PartnerAdminSite(AdminSite):
     def get_urls(self):
         from .package_settlements import settlement_view, upcoming
 
+        from .workshop_intake import intake, intake_counts, setup
+        from .workshop_import import import_data
         from .workshop_receipts import receivables
         from .workshop_board import workshop_board
         from .storage_views import workshop_storage
         from .part_history_views import part_history
 
         return [
+            path("intake/", self.admin_view(intake), name="intake"),
+            path("intake/counts/", self.admin_view(intake_counts), name="intake-counts"),
+            path("setup/", self.admin_view(setup), name="setup"),
+            path("setup/import/", self.admin_view(import_data), name="import-data"),
             path("receivables/", self.admin_view(receivables), name="workshop-receivables"),
             path("workshop-board/", self.admin_view(workshop_board), name="workshop-board"),
             path("storage/", self.admin_view(workshop_storage), name="workshop-storage"),
@@ -217,6 +225,9 @@ class PartnerAdminSite(AdminSite):
         can_manage_work = is_system_admin(request) or active_staff_for(request).filter(can_manage_bookings=True).exists()
         can_verify_records = is_system_admin(request) or active_staff_for(request).filter(can_verify_records=True).exists()
         partner_ids = staff_partners(request, booking=True)
+        if can_manage_work:
+            from .workshop_intake import counts
+            context["counts"] = counts(partner_ids, is_system_admin(request))
         bookings = PartnerBooking.objects.filter(partner_id__in=partner_ids)
         orders = PartnerWorkOrder.objects.filter(partner_id__in=partner_ids).select_related("partner", "booking", "vehicle")
         partners_without_weekly_hours = Partner.objects.filter(
@@ -763,7 +774,7 @@ class PartnerBookingAdminForm(forms.ModelForm):
         if resource and self.instance.partner_id and resource.partner_id != self.instance.partner_id:
             self.add_error("assigned_resource", "해당 예약 업체에 등록된 정비사·작업대만 배정할 수 있습니다.")
         if self.instance.pk:
-            from .booking_schedule import BOOKING_OVERLAP_REASON, is_slot_available
+            from .booking_schedule import is_slot_available
             # ModelAdmin's POST transaction retains this same workshop lock
             # used by API booking creation until the edit has been saved.
             Partner.objects.select_for_update().get(pk=self.instance.partner_id)
@@ -775,15 +786,18 @@ class PartnerBookingAdminForm(forms.ModelForm):
                 version = None
             if version != current.updated_at:
                 raise forms.ValidationError("이 예약이 다른 화면에서 변경되었습니다. 새로고침 후 변경 내용을 확인하고 다시 저장해 주세요.")
+            from .booking_schedule import check_linked_completion
+            check_linked_completion(current, data.get("status"))
             if data.get("status") in (PartnerBooking.Status.REQUESTED, PartnerBooking.Status.CONFIRMED):
                 start = data.get("scheduled_at", self.instance.scheduled_at)
                 duration = data.get("duration_minutes", self.instance.duration_minutes)
+                if (start and current.status == "requested" and data.get("status") == "confirmed"
+                        and start <= timezone.now()):
+                    self.add_error("scheduled_at", "방문 시간이 지났습니다. 고객과 일정을 다시 확인하세요.")
                 if start and duration:
                     available, reason = is_slot_available(self.instance.partner, start, duration,
                         exclude_booking_id=self.instance.pk, resource_id=resource.pk if resource else None)
-                    previous = PartnerBooking.objects.get(pk=self.instance.pk)
-                    extension = duration > previous.duration_minutes and start == previous.scheduled_at
-                    if not available and not (extension and reason == BOOKING_OVERLAP_REASON):
+                    if not available:
                         self.add_error("scheduled_at", reason)
         return data
 
@@ -815,6 +829,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "assigned_resource":
+            kwargs["help_text"] = "연결된 작업지시에는 정비사와 작업대가 함께 반영됩니다. 둘 중 하나를 바꾸면 나머지는 유지됩니다. 빈 항목을 선택하면 두 배정이 모두 해제됩니다."
             kwargs["queryset"] = PartnerWorkResource.objects.filter(
                 partner_id__in=staff_partners(request, booking=True), is_active=True,
             )
@@ -860,11 +875,11 @@ class PartnerBookingAdmin(admin.ModelAdmin):
         from .booking_schedule import ACTIVE_BOOKING_STATUSES
         start = obj.scheduled_at
         end = start + timedelta(minutes=obj.duration_minutes or 60)
-        conflicts = PartnerBooking.objects.filter(partner=obj.partner, status__in=ACTIVE_BOOKING_STATUSES, scheduled_at__lt=end).exclude(pk=obj.pk)
-        if obj.assigned_resource_id:
-            conflicts = conflicts.filter(Q(assigned_resource__isnull=True) | Q(assigned_resource_id=obj.assigned_resource_id))
-        for other in conflicts.only("scheduled_at", "duration_minutes"):
-            if other.scheduled_at + timedelta(minutes=other.duration_minutes or 60) > start:
+        selected = booking_keys(obj)
+        if obj.status not in ACTIVE_BOOKING_STATUSES:
+            return "정상"
+        for _, _, other in reserved_intervals(obj.partner_id, start, end, obj.pk):
+            if not selected or not other or selected & other:
                 return "재조정 필요"
         return "정상"
 
@@ -926,7 +941,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).filter(
             partner_id__in=staff_partners(request, booking=True)
-        ).select_related("partner", "customer", "vehicle", "assigned_resource", "prepaid_settlement", "work_order")
+        ).select_related("partner", "customer", "vehicle", "assigned_resource", "prepaid_settlement", "work_order__assigned_resource")
 
     def changelist_view(self, request, extra_context=None):
         extra_context = extra_context or {}
@@ -967,6 +982,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
             display_status = ""
         events_by_day = {}
         booking_rows = list(bookings)
+        assignments = {row.pk: booking_keys(row) for row in booking_rows}
         # Keep the status filter for visible calendar events, but compare each
         # event against every active booking in the month. Filtering first
         # would hide conflicts with bookings in another status (for example,
@@ -981,7 +997,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
             end = start + timedelta(minutes=booking.duration_minutes or 60)
             has_conflict = any(
                 other.pk != booking.pk and other.partner_id == booking.partner_id
-                and (not booking.assigned_resource_id or not other.assigned_resource_id or booking.assigned_resource_id == other.assigned_resource_id)
+                and (not assignments[booking.pk] or not assignments[other.pk] or assignments[booking.pk] & assignments[other.pk])
                 and other.scheduled_at < end
                 and other.scheduled_at + timedelta(minutes=other.duration_minutes or 60) > start
                 and other.status in (PartnerBooking.Status.REQUESTED, PartnerBooking.Status.CONFIRMED)
@@ -995,7 +1011,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
                 "plate": vehicle.plate_number if vehicle and vehicle.plate_number else "차량번호 미등록",
                 "phone": booking.contact_phone or "연락처 미등록",
                 "service": self.service_label(booking),
-                "resource": str(booking.assigned_resource) if booking.assigned_resource_id else "미배정",
+                "resource": booking_label(booking),
                 "status": booking.get_status_display(),
                 "status_code": booking.status,
                 "change_url": reverse(f"{self.admin_site.name}:core_partnerbooking_change", args=[booking.pk]) if booking.status in (PartnerBooking.Status.REQUESTED, PartnerBooking.Status.CONFIRMED) else "",
@@ -1045,12 +1061,17 @@ class PartnerBookingAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
+    @transaction.atomic
     def save_model(self, request, obj, form, change):
         if not change or obj.partner_id not in staff_partners(request, booking=True):
             raise Http404
-        previous = PartnerBooking.objects.select_for_update().filter(pk=obj.pk, partner_id=obj.partner_id).values("status", "partner_note", "scheduled_at", "duration_minutes", "assigned_resource_id").first()
+        if not isinstance(form, PartnerBookingAdminForm):
+            lock_shop(obj.partner_id)
+        previous = PartnerBooking.objects.select_for_update().filter(pk=obj.pk, partner_id=obj.partner_id).values("status", "partner_note", "scheduled_at", "duration_minutes", "assigned_resource_id", "updated_at").first()
         if previous is None:
             raise Http404
+        if form is None and obj.updated_at != previous["updated_at"]:
+            raise ValidationError("이 예약이 다른 화면에서 변경되었습니다. 새로고침 후 확인해 주세요.")
         allowed = {
             PartnerBooking.Status.REQUESTED: {PartnerBooking.Status.CONFIRMED, PartnerBooking.Status.REJECTED},
             PartnerBooking.Status.CONFIRMED: {PartnerBooking.Status.COMPLETED},
@@ -1060,19 +1081,16 @@ class PartnerBookingAdmin(admin.ModelAdmin):
         # Capacity matters while a booking still occupies a live slot. A
         # conflicting request must remain rejectable, and completed bookings
         # must not be blocked by another reservation's current schedule.
-        from .booking_schedule import ACTIVE_BOOKING_STATUSES, BOOKING_OVERLAP_REASON, is_slot_available
+        from .booking_schedule import ACTIVE_BOOKING_STATUSES, is_slot_available
         if obj.status in ACTIVE_BOOKING_STATUSES:
             available, reason = is_slot_available(
                 obj.partner, obj.scheduled_at, obj.duration_minutes,
                 exclude_booking_id=obj.pk, resource_id=obj.assigned_resource_id,
             )
-            duration_extension = (
-                obj.duration_minutes > previous["duration_minutes"]
-                and obj.scheduled_at == previous["scheduled_at"]
-            )
-            if not available and not (duration_extension and reason == BOOKING_OVERLAP_REASON):
+            if not available:
                 raise ValidationError({"duration_minutes": reason})
         super().save_model(request, obj, form, change)
+        sync_calendar_assignment(obj, previous)
         if obj.status != previous["status"]:
             def notify_customer():
                 try:

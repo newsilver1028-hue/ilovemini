@@ -207,7 +207,8 @@ class PartnerDailyCloseForm(forms.ModelForm):
 
 class PartnerDailyCloseAdmin(PartnerScopedAdmin):
     form = PartnerDailyCloseForm
-    list_display = ("business_date", "partner", "expected_cash_krw", "counted_cash_krw", "cash_variance", "expected_card_krw", "counted_card_krw", "card_variance", "expected_transfer_krw", "counted_transfer_krw", "transfer_variance", "expected_refund_krw", "counted_refund_krw", "refund_variance", "closed_by", "closed_at")
+    change_form_template = "admin/core/partnerdailyclose/collections.html"
+    list_display = ("business_date", "partner", "collection_link", "expected_cash_krw", "counted_cash_krw", "cash_variance", "expected_card_krw", "counted_card_krw", "card_variance", "expected_transfer_krw", "counted_transfer_krw", "transfer_variance", "expected_refund_krw", "counted_refund_krw", "refund_variance", "closed_by", "closed_at")
     list_filter = ("partner", "business_date")
     date_hierarchy = "business_date"
     fields = ("partner", "business_date", ("expected_cash_krw", "counted_cash_krw"), ("expected_card_krw", "counted_card_krw"), ("expected_transfer_krw", "counted_transfer_krw"), ("expected_refund_krw", "counted_refund_krw"), "note", "closed_by", "closed_at")
@@ -223,19 +224,31 @@ class PartnerDailyCloseAdmin(PartnerScopedAdmin):
     def _variance(self, obj, expected, counted):
         return getattr(obj, counted) - getattr(obj, expected)
 
-    @admin.display(description="현금 차이")
+    @admin.display(description="입금 대조")
+    def collection_link(self, obj):
+        url = reverse("partner_admin:core_partnerdailyclose_change", args=[obj.pk])
+        return format_html('<a href="{}#collections">POS + 미수 회수</a>', url)
+
+    def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        from .partner_accounting import daily_collections
+        if obj and obj.pk:
+            saved = self.get_queryset(request).get(pk=obj.pk)
+            context["collections"] = daily_collections(saved)
+        return super().render_change_form(request, context, add, change, form_url, obj)
+
+    @admin.display(description="현금 차이(POS 기준)")
     def cash_variance(self, obj):
         return f"{self._variance(obj, 'expected_cash_krw', 'counted_cash_krw'):+,}원"
 
-    @admin.display(description="카드 차이")
+    @admin.display(description="카드 차이(POS 기준)")
     def card_variance(self, obj):
         return f"{self._variance(obj, 'expected_card_krw', 'counted_card_krw'):+,}원"
 
-    @admin.display(description="이체 차이")
+    @admin.display(description="이체 차이(POS 기준)")
     def transfer_variance(self, obj):
         return f"{self._variance(obj, 'expected_transfer_krw', 'counted_transfer_krw'):+,}원"
 
-    @admin.display(description="환불 차이")
+    @admin.display(description="환불 차이(POS 기준)")
     def refund_variance(self, obj):
         return f"{self._variance(obj, 'expected_refund_krw', 'counted_refund_krw'):+,}원"
 
@@ -246,13 +259,13 @@ class PartnerDailyCloseAdmin(PartnerScopedAdmin):
         return field
 
     def save_model(self, request, obj, form, change):
+        from .partner_accounting import refresh_daily_close_expected
         if not change:
-            super().save_model(request, obj, form, change)
-            from .partner_accounting import refresh_daily_close_expected
-            refresh_daily_close_expected(obj.partner_id, obj.business_date)
-            obj.refresh_from_db()
             obj.closed_by = request.user
         super().save_model(request, obj, form, change)
+        # An edit may have loaded POS totals before a late approval or cancellation.
+        refresh_daily_close_expected(obj.partner_id, obj.business_date)
+        obj.refresh_from_db()
 
     def has_delete_permission(self, request, obj=None):
         return False

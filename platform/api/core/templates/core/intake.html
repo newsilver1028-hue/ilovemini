@@ -1,0 +1,28 @@
+{% extends 'core/workshop_desk_base.html' %}
+{% block desk %}
+{% include 'core/desk_alert.html' %}
+<div class="intro bar"><span>방문 시간순 · 현재 목록 {{ page.paginator.count }}건{% if hq %} · 본사 확인 건은 매장에 전화로 일정을 확인한 뒤 확정하세요.{% endif %}</span>
+<a href="">목록 새로고침</a></div>
+<div class="grid">
+{% for item in page %}
+<article>
+ <div class="bar"><h2>{{ item.scheduled_at|date:"n월 j일 (D) H:i" }} · {{ item.duration_minutes }}분</h2>
+ {% if hq and not item.covered %}<span class="tag warn">본사 확인</span>{% endif %}</div>
+ <strong>{{ item.partner.name }} {{ item.partner.branch_label }} · #{{ item.pk }}</strong>
+ {% if hq and not item.covered %}<p>매장 전화 {{ item.partner.phone|default:"미등록" }}</p>{% endif %}
+ <p>{{ item.service_type }}{% if item.vehicle_id %} · {{ item.vehicle.model_name }} {{ item.vehicle.plate_number }}{% endif %}</p>
+ <p>{{ item.customer_note|default:"요청 메모 없음" }}</p>
+ <p>{{ item.requested_at|date:"n/j H:i" }} 접수 · {{ item.requested_at|timesince }} 경과</p>
+ <a href="{% url 'partner_admin:core_partnerbooking_change' item.pk %}">연락처 · 시간 변경 · 담당자 배정 →</a>
+ <form method="post">{% csrf_token %}
+ <input type="hidden" name="booking" value="{{ item.pk }}"><input type="hidden" name="version" value="{{ item.version }}">
+ <label>고객 앱에 표시할 안내 · 거절 시 필수<input name="note" maxlength="500" value="{{ item.partner_note }}" placeholder="예) 해당 시간 마감으로 다른 시간이 필요합니다."></label>
+ <div class="actions">{% if item.scheduled_at > now %}<button class="primary" name="decision" value="confirmed">예약 확정</button>{% else %}<span class="tag warn">방문 시간 변경 필요</span>{% endif %}
+ <button name="decision" value="rejected">사유와 함께 거절</button></div>
+ </form>
+</article>
+{% empty %}<article>처리할 예약이 없습니다.</article>{% endfor %}
+</div>
+<p class="actions">{% if page.has_previous %}<a href="?{{ filters }}&amp;page={{ page.previous_page_number }}">이전</a>{% endif %}
+{% if page.has_next %}<a href="?{{ filters }}&amp;page={{ page.next_page_number }}">다음</a>{% endif %}</p>
+{% endblock %}

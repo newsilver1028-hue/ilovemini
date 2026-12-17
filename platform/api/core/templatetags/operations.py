@@ -13,6 +13,7 @@ register = template.Library()
 def operations_summary(context):
     if not context['request'].user.is_superuser:
         return {}
+    from core.workshop_intake import counts
     today = timezone.localdate()
     bookings = PartnerBooking.objects.filter(scheduled_at__date=today)
     records = LedgerEntry.objects.filter(source='partner', entry_date=today)
@@ -25,6 +26,7 @@ def operations_summary(context):
         spent=Sum("points_delta", filter=Q(points_delta__lt=0), default=0),
     )
     return {
+        "request": context["request"], "counts": counts(shops.filter(is_active=True).values("pk"), True),
         "pending_access": PartnerAccessRequest.objects.filter(status="pending").count(),
         "inactive_bookings": PartnerBooking.objects.filter(
             partner__is_active=False, status__in=("requested", "confirmed")).count(),

@@ -625,9 +625,16 @@ class CentralBookingForm(forms.ModelForm):
     def clean(self):
         data = super().clean()
         if self.instance.pk:
+            from .booking_schedule import confirmation_problem, check_linked_completion
+            Partner.objects.select_for_update().only("pk").get(pk=self.instance.partner_id)
             current = PartnerBooking.objects.select_for_update().get(pk=self.instance.pk)
             if data.get("booking_version") != current.updated_at.isoformat():
                 raise forms.ValidationError("예약이 변경되었습니다. 새로고침 후 최신 상태를 확인하세요.")
+            check_linked_completion(current, data.get("status"))
+            if current.status == "requested" and data.get("status") == "confirmed":
+                problem = confirmation_problem(current)
+                if problem:
+                    self.add_error("status", problem)
         return data
 
 
@@ -892,6 +899,15 @@ class StaffPermissionsForm(forms.ModelForm):
         data = super().clean()
         if data.get("is_active") and not (data.get("can_manage_bookings") or data.get("can_verify_records")):
             raise forms.ValidationError("활성 담당자는 예약 관리 또는 정비기록 인증 권한을 하나 이상 선택하세요.")
+        if data.get("is_active"):
+            user = data.get("user") or (self.instance.user if self.instance.pk else None)
+            partner = data.get("partner") or (self.instance.partner if self.instance.pk else None)
+            if user and partner:
+                if (not partner.is_active or not user.is_active or user.is_superuser
+                        or AppReviewAccount.objects.filter(user=user).exists()):
+                    raise forms.ValidationError("운영 중인 업체와 활성 일반 회원만 연결할 수 있습니다.")
+                if PartnerStaff.objects.filter(user=user, is_active=True).exclude(partner=partner).exists():
+                    raise forms.ValidationError("다른 매장에 활성 소속이 있습니다. 기존 권한을 먼저 확인하세요.")
         return data
 
 
@@ -943,7 +959,21 @@ class PartnerAccessRequestAdmin(AdminCalendarMixin, admin.ModelAdmin):
     readonly_fields = ("user", "partner", "created_at", "updated_at", "reviewed_by", "reviewed_at")
     fields = ("partner", "user", "status", "can_manage_bookings", "can_verify_records", "created_at", "reviewed_by", "reviewed_at", "updated_at")
     date_hierarchy = "created_at"
-    actions = ("approve_selected", "reject_selected")
+    actions = ("approve_selected", "reject_selected", "reopen_rejected")
+
+    @admin.action(description="반려 신청 재검토 · 권한 없이 대기로 복귀")
+    @transaction.atomic
+    def reopen_rejected(self, request, queryset):
+        if not self.has_module_permission(request):
+            raise PermissionDenied
+        count = 0
+        rows = PartnerAccessRequest.objects.filter(pk__in=queryset.values("pk"), status="rejected")
+        for item in rows.select_for_update().order_by("pk"):
+            item.can_manage_bookings = item.can_verify_records = False
+            self._apply_decision(request, item, PartnerAccessRequest.Status.PENDING)
+            self.log_change(request, item, "반려 신청 재검토 요청")
+            count += 1
+        self.message_user(request, f"{count}건을 승인 대기로 변경했습니다.")
 
     def has_module_permission(self, request):
         return bool(request.user.is_active and request.user.is_superuser)
@@ -1688,12 +1718,47 @@ class OilStateFilter(admin.SimpleListFilter):
         return queryset.filter(status=self.value()) if self.value() else queryset
 
 
+class OilTransferFilter(admin.SimpleListFilter):
+    title = "본사 실지급 대조"
+    parameter_name = "transfer"
+
+    def lookups(self, request, model_admin):
+        return (("pending", "작업 완료 · 대조 전"), ("paid", "실지급 대조 완료"),
+                ("held", "실지급 후 보류"))
+
+    def queryset(self, request, queryset):
+        if self.value() == "pending":
+            return queryset.filter(transfer_checked=False, booking__prepaid_settlement__state__in=("due", "received"))
+        if self.value() == "paid":
+            return queryset.filter(transfer_checked=True)
+        if self.value() == "held":
+            return queryset.filter(transfer_checked=True, status="review")
+        return queryset
+
+
 @admin.register(OilOrder)
 class OilOrderAdmin(admin.ModelAdmin):
-    readonly_fields = tuple(field.name for field in OilOrder._meta.fields if field.name != "status") + ("payment_label","settlement_label")
-    list_display = ("reference","partner","scheduled_at","price","payment_label","settlement_label")
+    readonly_fields = tuple(field.name for field in OilOrder._meta.fields if field.name != "status") + ("payment_label","settlement_label","check_link")
+    list_display = ("reference","partner","scheduled_at","price","payment_label","settlement_label","check_link")
     list_select_related = ("partner","booking__prepaid_settlement")
-    list_filter = (OilStateFilter, "booking__prepaid_settlement__state", "partner")
+    list_filter = (OilStateFilter, OilTransferFilter, "booking__prepaid_settlement__state", "partner")
+
+    def get_queryset(self, request):
+        from .models import OilSettlementCheck
+        return super().get_queryset(request).annotate(transfer_checked=models.Exists(
+            OilSettlementCheck.objects.filter(order_id=OuterRef("pk"), action="paid")))
+
+    def get_urls(self):
+        from .oil_settlement_review import review_view
+        return [path("<int:order_id>/review/", self.admin_site.admin_view(review_view),
+                     {"site": self.admin_site}, name="core_oilorder_review")] + super().get_urls()
+
+    @admin.display(description="결제·환불 / 실지급")
+    def check_link(self, obj):
+        label = "실지급 대조 완료" if obj.transfer_checked else "내역 조회·대조"
+        if obj.status == "review":
+            label = "기지급 · 보류 검토" if obj.transfer_checked else "보류 검토"
+        return format_html('<a href="{}">{}</a>', reverse("admin:core_oilorder_review", args=[obj.pk]), label)
 
     @admin.display(description="결제 상태")
     def payment_label(self, obj):

@@ -655,6 +655,10 @@ class PartnerWorkOrder(models.Model):
     customer = models.ForeignKey("PartnerCustomer", on_delete=models.SET_NULL, null=True, blank=True, related_name="work_orders", verbose_name="등록 고객")
     partner_vehicle = models.ForeignKey("PartnerVehicle", on_delete=models.SET_NULL, null=True, blank=True, related_name="work_orders", verbose_name="업체 차량대장")
     vehicle = models.ForeignKey(Vehicle, on_delete=models.SET_NULL, null=True, blank=True, related_name="partner_work_orders", verbose_name="등록 차량")
+    intake_ownership = models.ForeignKey(VehicleOwnership, on_delete=models.SET_NULL, null=True, blank=True,
+                                         editable=False, related_name="+", verbose_name="현장 QR 접수 당시 차량 등록")
+    verified_entry = models.OneToOneField(LedgerEntry, on_delete=models.SET_NULL, null=True, blank=True,
+                                          editable=False, related_name="completed_work_order", verbose_name="발급한 인증 정비기록")
     customer_name = models.CharField("고객명", max_length=100, blank=True)
     contact_phone = models.CharField("연락처", max_length=24, blank=True)
     vehicle_model = models.CharField("차량명", max_length=100, blank=True)
@@ -1575,3 +1579,35 @@ class CafeQuestion(models.Model):
 
 
 from .workshop_storage import PartnerWarehouse, WarehouseEvent, WarehouseStock  # noqa: E402, F401
+
+
+class OilSettlementCheck(models.Model):
+    """Immutable observations and operator decisions. Never stores a provider payload."""
+    class Action(models.TextChoices):
+        HOLD = "hold", "정산 보류"
+        KEEP = "keep", "약정 정산 유지"
+        WAIVE = "waive", "정산 없음 확인"
+        PAID = "paid", "실지급 대조 완료"
+
+    order = models.ForeignKey(OilOrder, on_delete=models.PROTECT, related_name="settlement_checks")
+    settlement = models.ForeignKey(PartnerPackageSettlement, on_delete=models.PROTECT, related_name="checks")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    created_at = models.DateTimeField(auto_now_add=True)
+    action = models.CharField(max_length=12, choices=Action.choices)
+    payment_status = models.CharField(max_length=24)
+    cancelled_krw = models.PositiveIntegerField(null=True)
+    settlement_krw = models.PositiveIntegerField()
+    bank_reference = models.CharField(max_length=80, null=True, unique=True)
+    reason = models.CharField(max_length=300, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["order"], condition=models.Q(action="paid"),
+                                    name="oil_one_transfer_per_order"),
+            models.UniqueConstraint(fields=["settlement"], condition=models.Q(action="paid"),
+                                    name="oil_one_transfer_per_entry"),
+            models.CheckConstraint(
+                condition=(models.Q(action="paid", bank_reference__isnull=False) |
+                           (~models.Q(action="paid") & models.Q(bank_reference__isnull=True))),
+                name="oil_transfer_needs_bank_ref"),
+        ]

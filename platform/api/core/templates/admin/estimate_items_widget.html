@@ -1,11 +1,27 @@
+{% load static %}
 <div class="estimate-items-editor">
-<textarea name="{{ widget.name }}" id="{{ widget.attrs.id }}" hidden>{% if widget.value %}{{ widget.value }}{% else %}[]{% endif %}</textarea>
-<div class="estimate-item-rows"></div><button type="button" class="add-estimate-item">＋ 항목 추가</button>
-<p>항목별 금액은 부가세를 포함한 금액으로 입력하세요.</p>
-<script>
-(function(){const root=document.currentScript.parentElement,input=root.querySelector('textarea'),rows=root.querySelector('.estimate-item-rows');
-function sync(){input.value=JSON.stringify([...rows.children].map(row=>({title:row.querySelector('input[type=text]').value,amount_krw:Number(row.querySelector('input[type=number]').value)})));}
-function add(item={}){const row=document.createElement('div');row.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin:8px 0';const title=document.createElement('input');title.type='text';title.placeholder='정비 항목';title.setAttribute('aria-label','정비 항목');title.maxLength=160;title.required=true;title.value=item.title||'';const amount=document.createElement('input');amount.type='number';amount.min=0;amount.max=100000000;amount.step=1;amount.required=true;amount.placeholder='금액(원)';amount.setAttribute('aria-label','금액(원)');amount.value=item.amount_krw??'';const remove=document.createElement('button');remove.type='button';remove.textContent='항목 제거';remove.onclick=()=>{row.remove();sync();};row.append(title,amount,remove);row.oninput=sync;rows.append(row);}
-let items=[];try{items=JSON.parse(input.value);}catch(e){};(items.length?items:[{}]).forEach(add);root.querySelector('button.add-estimate-item').onclick=()=>{if(rows.children.length<50)add();};root.closest('form').addEventListener('submit',sync);
-})();
-</script></div>
+  <textarea name="{{ widget.name }}" hidden {% include "django/forms/widgets/attrs.html" %}>{{ widget.value|default:"[]" }}</textarea>
+  <p>예약을 선택하고 부품을 검색하세요. 부품 재고는 작업지시를 완료할 때 차감됩니다. 단가는 부가세 포함 금액입니다.</p>
+  <div class="estimate-item-rows"></div>
+  <button type="button" class="add-estimate-item">＋ 항목 추가</button>
+  <strong class="estimate-total" aria-live="polite"></strong>
+  <template>
+    <div class="estimate-item" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0">
+      <select class="kind" aria-label="항목 유형">
+        <option value="labor">공임</option><option value="part">재고 부품</option>
+        <option value="outsource">외주</option><option value="other">기타</option>
+      </select>
+      <span class="catalog" hidden>
+        <input type="search" placeholder="부품명·관리번호 검색" aria-label="부품 검색" maxlength="100">
+        <select class="part" aria-label="재고 부품" style="max-width:100%"></select>
+        <small role="status"></small>
+      </span>
+      <input type="text" class="title" aria-label="정비 항목" maxlength="160" placeholder="정비 항목" required>
+      <input type="number" class="quantity" aria-label="수량" placeholder="수량" min="1" max="9999999" step="1" required style="width:6em">
+      <input type="number" class="price" aria-label="단가(원)" placeholder="단가(원)" min="0" max="100000000" step="1" required style="width:10em">
+      <output aria-label="항목 금액"></output>
+      <button type="button" class="remove">항목 제거</button>
+    </div>
+  </template>
+  <script src="{% static 'core/estimate_items.js' %}" defer></script>
+</div>

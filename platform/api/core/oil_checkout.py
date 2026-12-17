@@ -21,7 +21,8 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework.response import Response
 
 from .booking_schedule import is_slot_available, service_duration
-from .models import OilOrder, OilPackage, Partner, PartnerBooking, PartnerPackageSettlement as Entry
+from .models import (OilOrder, OilPackage, OilSettlementCheck as Check, Partner,
+                     PartnerBooking, PartnerPackageSettlement as Entry)
 from .serializers import PartnerBookingSerializer
 
 log = logging.getLogger(__name__)
@@ -97,6 +98,33 @@ def notify(booking):
     send_booking_notification(booking)
 
 
+def verified_cancellation(order, payment):
+    """Return a confirmed cumulative cancellation only for this exact live payment."""
+    amount = payment.get("amount") or {}
+    channel = payment.get("channel") or {}
+    if (payment.get("id") != order.reference or payment.get("storeId") != os.environ["PORTONE_STORE_ID"]
+            or channel.get("type") != "LIVE" or channel.get("key") != os.environ["PORTONE_CHANNEL_KEY"]
+            or payment.get("currency") != "KRW" or type(amount.get("total")) is not int
+            or amount["total"] != order.price):
+        return None
+    cancelled = amount.get("cancelled")
+    if type(cancelled) is not int:
+        return None
+    status = payment.get("status")
+    if (status == "PAID" and cancelled == 0
+            or status == "PARTIAL_CANCELLED" and 0 < cancelled < order.price
+            or status == "CANCELLED" and cancelled == order.price):
+        return cancelled
+    return None
+
+
+def matches_order(order, booking, entry):
+    return bool(booking and entry and order.booking_id == booking.pk == entry.booking_id
+                and order.partner_id == booking.partner_id == entry.partner_id
+                and order.reference == entry.reference and order.labor == entry.labor
+                and order.filters == entry.filters)
+
+
 @transaction.atomic
 def reconcile(ref, payment):
     order = OilOrder.objects.select_for_update().get(reference=ref)
@@ -107,7 +135,7 @@ def reconcile(ref, payment):
     status = payment["status"]
     # A late full cancellation supersedes a partial refund. Stale paid
     # events cannot reopen an order already under review.
-    if order.status == "review" and status != "CANCELLED":
+    if order.status == "review" and status not in ("CANCELLED", "PARTIAL_CANCELLED", "CANCEL_PENDING"):
         return order.status
     if status == "FAILED":
         if order.status == "waiting":
@@ -119,6 +147,13 @@ def reconcile(ref, payment):
     shop = Partner.objects.select_for_update().get(pk=order.partner_id)
     amount = payment.get("amount") or {}
     channel = payment.get("channel") or {}
+    cancelled = verified_cancellation(order, payment)
+    if status == "PARTIAL_CANCELLED" and cancelled is not None and order.status == "paid":
+        # A repeated webhook must not put a verified, unchanged refund on hold again.
+        decision = order.settlement_checks.filter(action=Check.Action.KEEP).order_by("-pk").first()
+        if (decision and decision.cancelled_krw == cancelled
+                and matches_order(order, order.booking, decision.settlement)):
+            return order.status
     if (channel.get("key") != os.environ["PORTONE_CHANNEL_KEY"] or channel.get("type") != "LIVE"
         or payment.get("currency") != "KRW" or amount.get("total") != order.price):
         order.status = "review"
@@ -142,7 +177,12 @@ def reconcile(ref, payment):
             transaction.on_commit(lambda: notify(booking),robust=True)
     if order.booking_id and order.status != "paid":
         booking = PartnerBooking.objects.select_for_update().get(pk=order.booking_id)
-        entry = Entry.objects.select_for_update().get(booking=booking)
+        entry = Entry.objects.select_for_update().filter(booking=booking).first()
+        if not matches_order(order, booking, entry):
+            # Do not modify another order's booking or settlement after a broken link.
+            order.status = "review"
+            order.save(update_fields=["status"])
+            return order.status
         if order.status == "cancelled" and booking.status == "confirmed" and entry.state in ("open","review") and not entry.completed_at and not entry.received_at:
             booking.status = "cancelled"
             booking.cancellation_reason = "포트원 결제 취소"
@@ -153,17 +193,26 @@ def reconcile(ref, payment):
         else:
             order.status = "review"
             entry.state = "review"
+            last = order.settlement_checks.order_by("-pk").first()
+            if not (last and last.action == Check.Action.HOLD and last.payment_status == status
+                    and last.cancelled_krw == cancelled):
+                Check.objects.create(order=order, settlement=entry, action=Check.Action.HOLD,
+                                     payment_status=status, cancelled_krw=cancelled, settlement_krw=entry.total)
         entry.save(update_fields=["state"])
     order.save(update_fields=["booking","status"])
     return order.status
 
 
-def sync(ref):
+def fetch_payment(ref):
     response = requests.get("https://api.portone.io/payments/"+ref,
         params={"storeId":os.environ["PORTONE_STORE_ID"]},
         headers={"Authorization":"PortOne "+os.environ["PORTONE_API_SECRET"]},timeout=6)
     response.raise_for_status()
-    return reconcile(ref,response.json())
+    return response.json()
+
+
+def sync(ref):
+    return reconcile(ref,fetch_payment(ref))
 
 
 @csrf_exempt
@@ -209,6 +258,12 @@ def pay(request, token):
         options = dict(storeId=os.environ["PORTONE_STORE_ID"],channelKey=os.environ["PORTONE_CHANNEL_KEY"],
             paymentId=ref,orderName=order.name,totalAmount=order.price,currency="CURRENCY_KRW",
             payMethod="CARD",redirectUrl=request.build_absolute_uri(request.path)+"?return=1")
-    response = render(request,"core/oil_pay.html",{"order":order,"options":options,"returned":"return" in request.GET})
+    context = {"order":order,"options":options,"returned":"return" in request.GET}
+    if order.status == "paid":
+        cancelled = order.settlement_checks.filter(action=Check.Action.KEEP).order_by(
+            "-pk").values_list("cancelled_krw", flat=True).first()
+        if cancelled:
+            context.update(cancelled=cancelled, net=order.price - cancelled)
+    response = render(request,"core/oil_pay.html",context)
     response["Referrer-Policy"]="no-referrer"
     return response

@@ -4,7 +4,8 @@
 <body><main><small>I LOVE MINI · 판매자 유엠</small><h1>{{ order.name }}</h1>
 <p>작업 업체　{{ order.partner }}<br>방문 일시　{{ order.scheduled_at|date:"Y.m.d H:i" }}</p>
 <section>{{ order.terms|linebreaksbr }}</section>
-<p>결제 금액　<strong>{{ order.price|comma }}원</strong></p>
+<p>{% if cancelled %}최초 {% endif %}결제 금액　<strong>{{ order.price|comma }}원</strong></p>
+{% if cancelled %}<p>부분 취소 {{ cancelled|comma }}원 · 결제 잔액 <strong>{{ net|comma }}원</strong></p>{% endif %}
 {% csrf_token %}
 {% if order.status == 'paid' %}<strong>결제 및 예약 확정</strong><p>앱의 MY에서 예약을 확인하세요. 포함 항목은 현장에서 다시 결제하지 마세요.</p>
 {% elif order.status == 'cancelled' %}결제가 취소되었습니다.

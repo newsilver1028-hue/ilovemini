@@ -1,0 +1,36 @@
+{% extends 'core/workshop_desk_base.html' %}
+{% block desk %}
+<div class="intro">
+ {% if hq %}
+ <strong>예약시간은 있고 매장 담당자는 없는 업체 {{ uncovered }}곳</strong>
+ <p>매장별 신청 주소를 담당자에게 전달하세요. 등록된 업체 연락처로 소속과 업무를 확인한 뒤 예약 관리와 인증기록 발행을 구분해 승인하세요. 승인 전 접수된 요청은 본사가 확인하며 승인 후 매장에도 표시됩니다.</p>
+ <div class="actions"><a href="{{ counts.review_url }}?status__exact=pending">신청 {{ counts.applications }}건 검토</a>
+ <a href="{% url 'partner_admin:intake' %}?unassigned=1">담당자 없는 예약 {{ counts.unattended }}건</a>
+ <a href="{{ staff_list }}">담당자 권한 관리</a></div>
+ {% else %}
+ <strong>매장 영업시간과 예약 한도를 먼저 확인하세요.</strong>
+ <p>휴게시간과 휴무일을 설정하고 실제 정비사와 리프트를 등록하세요. 부품은 사용 전 실사한 수량으로 시작합니다. 앱에서도 같은 네이버 계정으로 로그인하세요.</p>
+ {% endif %}
+</div>
+<div class="grid">
+{% for shop in shops %}
+<article>
+ <div class="bar"><h2>{{ shop.name }} {{ shop.branch_label }}</h2><span class="tag{% if not shop.covered %} warn{% endif %}">{% if shop.covered %}매장 담당자 연결{% else %}본사 확인{% endif %}</span></div>
+ <div class="actions"><a href="{% url 'partner_admin:intake' %}?shop={{ shop.pk }}">미처리 예약 {{ shop.requests }}건</a>
+ {% if hq %}<a href="{{ staff_add }}?partner={{ shop.pk }}">기존 회원 연결</a>
+ <a href="{{ staff_list }}?partner__id__exact={{ shop.pk }}">권한 확인</a>{% endif %}</div>
+ {% if hq %}<details><summary>담당자용 네이버 신청 주소</summary>
+ <label>주소를 선택해 복사하세요. 승인 전에는 접근할 수 없습니다.<input type="text" readonly onclick="this.select()" value="{{ shop.login_link }}"></label>
+ </details>{% endif %}
+ <div class="steps">
+ <a href="{% url 'partner_admin:core_partnerweeklyschedule_changelist' %}?partner_id__exact={{ shop.pk }}">주간 운영시간<small>{% if shop.hours_set %}설정됨 · 영업시간 대조{% else %}접수일 없음{% endif %}</small></a>
+ <a href="{% url 'partner_admin:core_partnerscheduleexception_add' %}?partner={{ shop.pk }}">휴무일<small>임시 휴무 · 공휴일</small></a>
+ <a href="{% url 'partner_admin:core_partnerworkresource_add' %}?partner={{ shop.pk }}&amp;kind=technician">정비사<small>{{ shop.mechanic|yesno:"등록됨 · 추가,등록하기" }}</small></a>
+ <a href="{% url 'partner_admin:core_partnerworkresource_add' %}?partner={{ shop.pk }}&amp;kind=bay">작업대 · 리프트<small>{{ shop.lift|yesno:"등록됨 · 추가,등록하기" }}</small></a>
+ <a href="{% url 'partner_admin:core_partnerpart_add' %}?partner={{ shop.pk }}">부품<small>{{ shop.stock|yesno:"등록됨 · 추가,등록하기" }}</small></a>
+ <a href="{% url 'partner_admin:import-data' %}?shop={{ shop.pk }}">자료 이관<small>고객 · 차량 · 초기 재고</small></a>
+ </div>
+</article>
+{% empty %}<p>사용할 수 있는 매장이 없습니다.</p>{% endfor %}
+</div>
+{% endblock %}

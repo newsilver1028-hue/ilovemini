@@ -8,17 +8,17 @@ from django.db.models import F, Q, Value
 from django.db.models.functions import Replace
 from django.http import Http404
 from django.shortcuts import get_object_or_404
-from .workshop_views import WorkflowFilter, payment_summary
-from django.urls import reverse
+from .workshop_views import ACTIVE_WORK, WorkflowFilter, payment_summary
+from django.urls import path, reverse
 from django.utils.html import format_html, format_html_join
 from django.utils import timezone
 
-from .integrity import ledger_record_hash
-from .models import LedgerEntry, VehicleOwnership
+from .work_order_verification import check_walk_in, issue_record, pending_records
 from .member_display import member_nickname
 from .models import PartnerBooking, PartnerStaff, PartnerWorkOrder, Partner, PartnerCustomer, PartnerVehicle, PartnerPart, PartnerWorkOrderLine, PartnerStockMovement, PartnerPayment, PartnerServicePreset, PartnerWorkResource, PartnerQuoteShare
 from .partner_admin import is_system_admin, staff_partners
 from .workshop_storage import allocated_quantities
+from .workshop_assignment import lock_shop, prepare_order_assignment, sync_booking_assignment, validate_order_assignment
 
 
 def _lock_completion_booking(booking_id, partner_id):
@@ -79,6 +79,8 @@ class PartnerWorkOrderForm(forms.ModelForm):
 
     def clean(self):
         data = super().clean()
+        if self.request and self.request.method == "POST" and data.get("partner"):
+            lock_shop(data["partner"].pk)
         if self.instance.pk and self.request and self.request.method == "POST":
             from django.utils.dateparse import parse_datetime
             current = PartnerWorkOrder.objects.select_for_update().get(pk=self.instance.pk)
@@ -115,6 +117,8 @@ class PartnerWorkOrderForm(forms.ModelForm):
         assigned_resource = data.get("assigned_resource")
         if assigned_resource and partner and assigned_resource.partner_id != partner.pk:
             self.add_error("assigned_resource", "담당 정비사·작업대가 협력업체와 일치하지 않습니다.")
+        if self.request and self.request.method == "POST":
+            prepare_order_assignment(self, data)
         if customer and partner_vehicle and customer.pk != partner_vehicle.customer_id:
             self.add_error("partner_vehicle", "차량 대장의 고객을 확인해 주세요.")
         if self.request and not self.instance.pk and "from_booking" in self.request.GET:
@@ -124,6 +128,8 @@ class PartnerWorkOrderForm(forms.ModelForm):
                 pk=booking.pk, partner=partner, status=PartnerBooking.Status.CONFIRMED,
             ).exists() or PartnerWorkOrder.objects.filter(booking=booking).exists():
                 self.add_error("booking", "예약 상태가 변경되었거나 이미 접수된 예약입니다. 예약 목록을 다시 확인해 주세요.")
+        if self.request and self.request.method == "POST" and partner and not self.errors:
+            check_walk_in(self, data, partner)
         if data.get("paid_amount_krw", 0) > data.get("final_total_krw", 0):
             self.add_error("paid_amount_krw", "수납 금액이 최종 정비 금액보다 클 수 없습니다.")
         if data.get("status") == PartnerWorkOrder.Status.COMPLETED and data.get("final_total_krw", 0) < 0:
@@ -159,6 +165,19 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
 
     class Media:
         css = {"all": ("core/partner_admin.css",)}
+
+    def get_urls(self):
+        return [path("verify-records/", self.admin_site.admin_view(pending_records),
+                     name="workorder-verifications")] + super().get_urls()
+
+    def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        scope = staff_partners(request, records=True)
+        context["can_certify"] = obj.partner_id in scope if obj else scope.exists()
+        context["show_intake_qr"] = (
+            context["can_certify"] and "from_booking" not in request.GET
+            and (not obj or (not obj.booking_id and not obj.intake_ownership_id and self.has_change_permission(request, obj)))
+        )
+        return super().render_change_form(request, context, add, change, form_url, obj)
 
     @admin.display(description="작업 번호", ordering="pk")
     def order_number(self, obj):
@@ -334,19 +353,31 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
         partner_ids = list(staff_partners(request, booking=True))
         if obj.partner_id not in partner_ids:
             raise PermissionDenied("담당 협력업체의 작업만 저장할 수 있습니다.")
+        if not isinstance(form, PartnerWorkOrderForm):
+            lock_shop(obj.partner_id)
         previous = None
         if change:
             previous = PartnerWorkOrder.objects.select_for_update().filter(
-                pk=obj.pk, partner_id__in=partner_ids
-            ).values("status", "quote_status").first()
+                pk=obj.pk, partner_id=obj.partner_id
+            ).values("status", "quote_status", "updated_at", "assigned_resource_id", "technician_name", "booking_id").first()
             if previous is None:
                 raise PermissionDenied("해당 작업에 접근할 수 없습니다.")
         # Keep request-specific state on the form; ModelAdmin instances are shared
         # between requests and must not hold mutable per-save state.
-        form._previous_status = previous["status"] if previous else None
-        booking = form.cleaned_data.get("booking")
-        customer = form.cleaned_data.get("customer")
-        partner_vehicle = form.cleaned_data.get("partner_vehicle")
+        if form is not None:
+            form._previous_status = previous["status"] if previous else None
+        booking = obj.booking
+        customer = obj.customer
+        partner_vehicle = obj.partner_vehicle
+        assignment_booking = getattr(form, "assignment_booking", None)
+        if not isinstance(form, PartnerWorkOrderForm) and obj.status in ACTIVE_WORK:
+            if previous and (obj.updated_at != previous["updated_at"] or obj.booking_id != previous["booking_id"]):
+                raise forms.ValidationError("작업지시가 변경되었습니다. 최신 내용을 확인해 주세요.")
+            if not previous or (obj.assigned_resource_id, obj.technician_name) != (
+                    previous["assigned_resource_id"], previous["technician_name"]):
+                obj.assigned_resource, obj.technician_name, assignment_booking = validate_order_assignment(
+                    obj.partner, booking, obj.pk, obj.assigned_resource, obj.technician_name,
+                )
         if customer:
             if customer.partner_id != obj.partner_id:
                 raise PermissionDenied("고객 대장과 업체가 일치하지 않습니다.")
@@ -372,6 +403,9 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
                 obj.odometer_km = obj.odometer_km or booking.vehicle.current_odometer_km
             if not change:
                 obj.assigned_resource = obj.assigned_resource or booking.assigned_resource
+        if getattr(form, "walk_in_ownership", None):
+            obj.intake_ownership = form.walk_in_ownership
+            obj.vehicle_id = form.walk_in_ownership.vehicle_id
         if not change:
             obj.created_by = request.user
         if obj.status == PartnerWorkOrder.Status.COMPLETED and not obj.completed_at:
@@ -389,6 +423,7 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
             if obj.status == PartnerWorkOrder.Status.WAITING_APPROVAL:
                 obj.status = PartnerWorkOrder.Status.QUOTE
         super().save_model(request, obj, form, change)
+        sync_booking_assignment(obj, assignment_booking)
 
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
@@ -476,42 +511,16 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
             transaction.on_commit(lambda: send_booking_status_notification(booking), robust=True)
 
     def create_completion_record(self, request, order, lines):
-        if not order.vehicle_id or not order.booking_id:
-            self.message_user(request, "앱 예약에 등록된 차량이 없어 인증 정비기록을 만들지 않았습니다.", messages.WARNING)
+        if not order.vehicle_id and not order.plate_number:
+            self.message_user(request, "회원 차량이 연결되지 않아 인증 정비기록을 만들지 않았습니다.", messages.WARNING)
             return
-        ownership = VehicleOwnership.objects.select_for_update().filter(
-            vehicle_id=order.vehicle_id, user_id=order.booking.customer_id,
-            ended_at__isnull=True,
-        ).first()
-        if ownership is None:
-            self.message_user(request, "예약 회원의 현재 차량 등록을 확인할 수 없어 인증 정비기록을 만들지 않았습니다.", messages.WARNING)
+        if order.partner_id not in staff_partners(request, records=True):
+            self.message_user(request, "작업이 완료되었습니다. 정비기록 발급은 인증 담당자가 인증 대기 목록에서 처리해 주세요.", messages.WARNING)
             return
-        items = [
-            {"name": line.description, "amount_krw": line.amount_krw}
-            for line in lines
-        ] if lines else [
-            {"name": item["title"], "amount_krw": item["amount_krw"]}
-            for item in order.items
-            if isinstance(item, dict) and isinstance(item.get("title"), str)
-            and type(item.get("amount_krw")) is int and item["amount_krw"] >= 0
-        ]
-        entry = LedgerEntry.objects.create(
-            vehicle_id=order.vehicle_id,
-            kind=LedgerEntry.Kind.SERVICE,
-            entry_date=timezone.localdate(order.completed_at),
-            odometer_km=order.odometer_km,
-            amount_krw=order.final_total_krw,
-            gross_amount_krw=order.final_total_krw,
-            payment_method=order.payment_method,
-            description=f"작업지시 #{order.pk} 정비 완료",
-            line_items=items,
-            source=LedgerEntry.Source.PARTNER,
-            partner_id=order.partner_id,
-            verified_by=request.user,
-            verified_at=order.completed_at,
-        )
-        entry.record_hash = ledger_record_hash(entry)
-        entry.save(update_fields=["record_hash"])
+        try:
+            order.verified_entry = issue_record(request, order.pk)
+        except forms.ValidationError as error:
+            self.message_user(request, error.messages[0], messages.WARNING)
 
     def get_inline_instances(self, request, obj=None):
         return [

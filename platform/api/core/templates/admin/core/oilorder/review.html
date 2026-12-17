@@ -1,0 +1,65 @@
+{% extends "admin/base_site.html" %}
+{% load partner_format %}
+{% block extrastyle %}{{ block.super }}
+<style>
+.oil-check{max-width:820px;line-height:1.65;font-size:15px;overflow-wrap:anywhere}
+.oil-check section{padding:16px 0;border-bottom:1px solid var(--hairline-color)}
+.oil-check h2{font-size:18px;margin:0 0 8px}.oil-check label{display:block;margin:12px 0}
+.oil-check input:not([type=checkbox]),.oil-check textarea{display:block;max-width:100%;width:380px;padding:10px;box-sizing:border-box}
+.oil-check button{padding:11px 16px;cursor:pointer;font-size:15px;background:var(--button-bg);color:var(--button-fg);border-radius:5px;border:none}
+.oil-check summary{cursor:pointer;padding:14px 0;font-weight:bold}.oil-check .alert{border-left:4px solid #cd7a30;padding:8px 12px;background:var(--darkened-bg)}
+.oil-check article{margin:8px 0;padding:12px;background:var(--darkened-bg)}
+</style>{% endblock %}
+{% block content %}
+<div class="oil-check">
+<a href="{% url 'admin:core_oilorder_changelist' %}">선결제 주문 목록</a> ·
+<a href="{% url 'admin:core_oilorder_changelist' %}?transfer=pending">대조 전 목록</a>
+<section>
+<h2>{{ order.partner }} · {{ order.name }}</h2>
+<div>{{ order.reference }} · {{ order.scheduled_at|date:"Y.m.d H:i" }}</div>
+<div>주문 금액 <strong>{{ order.price|comma }}원</strong> · {{ order.status_label }}</div>
+{% if entry %}
+<div>약정 공임 {{ entry.labor|comma }}원 + 필터비 {{ entry.filters|comma }}원 = <strong>{{ entry.total|comma }}원</strong> · {{ entry.get_state_display }}</div>
+{% if entry.completed_at %}<div>작업 완료 {{ entry.completed_at|date:"Y.m.d H:i" }}</div>{% endif %}
+{% if entry.received_at %}<div class="alert">업체가 {{ entry.received_at|date:"Y.m.d H:i" }}에 입금을 확인했습니다. 재송금하지 말고 기존 이체와 대조하세요.</div>{% endif %}
+{% endif %}
+{% if paid_out %}<div class="alert">실지급 대조 완료 · {{ paid_out.settlement_krw|comma }}원 · {{ paid_out.bank_reference }} · 재송금 금지</div>{% endif %}
+</section>
+<section>
+<h2>포트원 결제 내역 확인</h2>
+<p>포트원에서 환불을 처리한 뒤 조회하세요. 현재 결제 상태와 정산 보류 여부가 갱신됩니다. 여기서 송금이나 환불은 실행되지 않습니다.</p>
+<form method="post">{% csrf_token %}<button name="action" value="check">포트원 내역 다시 조회</button></form>
+{% if provider_status %}<p>결제사 상태 {{ provider_status }}{% if cancelled != None %} · 취소 누계 {{ cancelled|comma }}원 · 결제 잔액 <strong>{{ net|comma }}원</strong>{% endif %}</p>{% endif %}
+{% if warning %}<p class="alert">{{ warning }}</p>{% endif %}
+</section>
+{% if token %}
+<section>
+<h2>{% if "paid" in actions %}실제 이체 내역 대조{% else %}보류 건 처리{% endif %}</h2>
+<form method="post">{% csrf_token %}<input type="hidden" name="token" value="{{ token }}">
+<label>포트원 취소 후 결제 잔액(원)<input name="net" inputmode="numeric" required pattern="[0-9]+" autocomplete="off"></label>
+{% if "paid" in actions %}
+<p>실제 송금한 뒤 은행 내역과 대조합니다. 주문별로 한 건씩 확인하세요. 분할·합산 이체나 금액이 다르면 대조를 보류하세요.</p>
+<label>은행 실이체액(원)<input name="transferred" inputmode="numeric" required pattern="[0-9]+" autocomplete="off"></label>
+<label>은행 이체 거래번호(영문·숫자 6~80자)<input name="bank_reference" maxlength="80" required autocomplete="off"></label>
+{% else %}
+<p>정산 유지를 선택하면 고객 환불과 관계없이 약정 공임·필터비 전액이 유지됩니다. 이미 입금한 내역은 그대로 유지됩니다. 약정 변경이 필요하면 보류를 유지하세요.</p>
+{% endif %}
+<label>확인 근거 또는 합의 문서 번호 · 계좌번호와 개인정보 제외<textarea name="reason" maxlength="300" required rows="2"></textarea></label>
+<label><input type="checkbox" required name="verified"> {% if "paid" in actions %}업체·수취인·이체 금액 및 거래번호가 일치합니다.{% else %}환불 금액과 업체 약정, 기존 지급 여부를 확인했습니다.{% endif %}</label>
+{% if "paid" in actions %}<button name="action" value="paid">실지급 대조 기록</button>{% endif %}
+{% if "keep" in actions %}<button name="action" value="keep">약정 {{ entry.total|comma }}원 유지 · 보류 해제</button>{% endif %}
+{% if "waive" in actions %}
+<details><summary>전액 환불 후 정산 면제 합의가 있는 경우</summary>
+<label><input type="checkbox" name="no_debt"> 실제 송금 내역이 없고 업체와 미지급 합의를 완료했습니다. 완료 작업 이력은 유지합니다.</label>
+<button name="action" value="waive">정산 없음으로 종결</button></details>
+{% endif %}
+</form>
+</section>
+{% endif %}
+<section><h2>보류 및 대조 이력</h2>
+{% for log in history %}<article><b>{{ log.get_action_display }}</b> · {{ log.created_at|date:"Y.m.d H:i:s" }} · {{ log.actor|default:"시스템" }}
+<div>{{ log.payment_status }}{% if log.cancelled_krw != None %} · 취소 누계 {{ log.cancelled_krw|comma }}원{% endif %} · 정산 {{ log.settlement_krw|comma }}원</div>
+{% if log.bank_reference %}<div>거래번호 {{ log.bank_reference }}</div>{% endif %}
+{{ log.reason }}</article>{% empty %}<p>기록이 없습니다.</p>{% endfor %}</section>
+</div>
+{% endblock %}

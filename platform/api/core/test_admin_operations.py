@@ -1,4 +1,4 @@
-from datetime import datetime, timezone as utc
+from datetime import datetime, timedelta, timezone as utc
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -155,7 +155,8 @@ class AdminOperationsTests(TestCase):
                             self.assertEqual(response.status_code, 200)
 
     def test_central_booking_version_and_status_choices(self):
-        booking = PartnerBooking.objects.create(customer=self.member,partner=self.shop,scheduled_at=timezone.now())
+        visit = (timezone.localtime() + timedelta(days=2)).replace(hour=10, minute=0, second=0, microsecond=0)
+        booking = PartnerBooking.objects.create(customer=self.member,partner=self.shop,scheduled_at=visit)
         url = reverse("admin:core_partnerbooking_change", args=[booking.pk])
         page = self.client.get(url)
         self.assertContains(page,'name="booking_version"')

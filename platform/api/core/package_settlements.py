@@ -1,14 +1,15 @@
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef
 from .operations_metrics import balances
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
-from .models import Partner, PartnerBooking, PartnerPackageSettlement as Entry
+from .models import OilOrder, OilSettlementCheck, Partner, PartnerBooking, PartnerPackageSettlement as Entry
+from .oil_checkout import matches_order
 
 
 def _invalid_booking_link(row, booking):
@@ -36,6 +37,10 @@ def settlement_view(request, site):
             row = get_object_or_404(rows.select_for_update(),pk=key)
             if _invalid_booking_link(row, booking):
                 return HttpResponse("예약 연결을 확인할 수 없습니다. 본사에 주문번호를 알려 주세요.", status=409)
+            if booking:
+                order = OilOrder.objects.filter(booking=booking).first()
+                if order and (not matches_order(order, booking, row) or order.status == "review"):
+                    return HttpResponse("결제 또는 약정 금액이 보류 중입니다. 본사에 확인해 주세요.", status=409)
             allowed = {(S.OPEN,S.DUE),(S.DUE,S.RECEIVED)}
             if not row.reference.startswith("um-") and not linked:
                 allowed.add((S.OPEN,S.VOID))
@@ -45,14 +50,25 @@ def settlement_view(request, site):
                 if booking:
                     if booking.status != "confirmed":
                         return HttpResponse("예약 상태를 확인하세요.",status=409)
+                    from .booking_schedule import check_linked_completion
+                    from django.core.exceptions import ValidationError
+                    try:
+                        check_linked_completion(booking, "completed")
+                    except ValidationError as exc:
+                        return HttpResponse(exc.messages[0], status=409)
                     booking.status = "completed"
                     booking.save(update_fields=["status","updated_at"])
                     from .push import send_booking_status_notification
                     transaction.on_commit(lambda: send_booking_status_notification(booking), robust=True)
                 row.completed_at = timezone.now()
             if action == S.RECEIVED:
+                if (row.received_at or not row.completed_at
+                        or (booking and booking.status != "completed")):
+                    return HttpResponse("완료와 입금 상태를 다시 확인하세요.", status=409)
                 if request.POST.get("verified") != "on":
                     return HttpResponse("입금액을 확인하세요.",status=400)
+                if row.checks.filter(action="paid").exists() and request.POST.get("received_amount") != str(row.total):
+                    return HttpResponse("본사 지급액과 입금액이 다릅니다. 다시 확인하세요.", status=400)
                 row.received_at = timezone.now()
             row.state = action
             row.updated_by = request.user
@@ -67,6 +83,8 @@ def settlement_view(request, site):
         ordering = ("booking__scheduled_at", "pk")
     elif state == "due":
         ordering = ("completed_at", "pk")
+    rows = rows.annotate(transfer_checked=Exists(OilSettlementCheck.objects.filter(
+        settlement_id=OuterRef("pk"), action="paid")))
     page = Paginator(rows.select_related("partner","booking","booking__vehicle").order_by(*ordering),30).get_page(request.GET.get("page"))
     for row in page:
         row.invalid_booking_link = _invalid_booking_link(row, row.booking)

@@ -108,7 +108,15 @@
 
     {% if work_notes %}<section class="section"><h2>작업 내용</h2><div class="copy-box">{{ work_notes }}</div></section>{% endif %}
     <section class="section"><h2>{% if document_type == "job-card" %}작업 예정 항목{% elif document_type == "repair-statement" %}정비 완료 항목{% else %}정비 항목{% endif %}</h2><table><thead><tr><th>정비 항목</th><th>수량</th><th class="amount">금액</th></tr></thead><tbody>
-      {% for item in items %}<tr><td>{% if item.title %}{{ item.title }}{% elif item.name %}{{ item.name }}{% else %}정비 항목{% endif %}</td><td>{% if item.quantity %}{{ item.quantity }}{% else %}1{% endif %}</td><td class="amount">{{ item.amount_krw|default:0|comma }}원</td></tr>{% empty %}<tr><td colspan="3">등록된 견적 항목이 없습니다.</td></tr>{% endfor %}
+      {% for item in items %}
+        <tr>
+          <td>{% if item.title %}{{ item.title }}{% elif item.name %}{{ item.name }}{% else %}정비 항목{% endif %}
+            {% if item.unit_price_krw != None %}<br><small>단가 {{ item.unit_price_krw|comma }}원</small>{% endif %}
+          </td>
+          <td>{{ item.quantity|default:1 }}{{ item.unit }}</td>
+          <td class="amount">{{ item.amount_krw|default:0|comma }}원</td>
+        </tr>
+      {% empty %}<tr><td colspan="3">등록된 견적 항목이 없습니다.</td></tr>{% endfor %}
     </tbody></table><div class="total"><span>{% if document_type == "repair-statement" or document_type == "receipt" %}정비 합계{% else %}견적 합계{% endif %}{% if tax_included %} <small>(부가세 포함)</small>{% endif %}</span><strong>{{ total_krw|comma }}원</strong></div>
       {% if document_type == "receipt" %}<table style="margin-top:12px"><tbody><tr><th>수납 금액</th><td class="amount">{{ paid_krw|comma }}원</td></tr><tr><th>잔액</th><td class="amount">{{ balance_krw|comma }}원</td></tr></tbody></table>{% endif %}
     </section>

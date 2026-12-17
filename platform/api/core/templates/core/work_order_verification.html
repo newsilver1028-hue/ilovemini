@@ -1,0 +1,50 @@
+{% extends 'admin/base_site.html' %}
+{% load static partner_format %}
+{% block content %}
+<style>
+  .verify-jobs {max-width:960px}
+  .verify-jobs section {border:1px solid var(--border-color); border-radius:10px; padding:16px; margin:16px 0}
+  .verify-jobs h2 {font-size:1.125rem; margin:0 0 8px}
+  .verify-jobs label {display:inline-block; padding:8px 0}
+  .verify-jobs small {display:block}
+  .verify-jobs .button {min-height:40px; margin:4px 0}
+  .verify-jobs a {padding:8px}
+</style>
+<div class="verify-jobs">
+  <p><a href="{% url 'partner_admin:core_ledgerentry_changelist' %}">발급 내역</a></p>
+  <p>완료된 작업의 차량번호·항목·금액을 확인하세요. 발급하면 회원의 차계부에 인증 정비기록이 등록됩니다.</p>
+  <form method="get">
+    <input type="search" name="q" value="{{ query }}" maxlength="48" aria-label="작업번호·차량번호·업체명" placeholder="작업번호·차량번호·업체명">
+    <button type="submit" class="button">검색</button>
+    {% if query %}<a href="{% url 'partner_admin:workorder-verifications' %}">전체 대기 목록</a>{% endif %}
+  </form>
+  {% for job in page %}
+    <section>
+      <h2>#{{ job.pk }} · {{ job.partner }} · {{ job.plate_number|default:"차량번호 미등록" }}</h2>
+      <p>{{ job.completed_at|date:"Y-m-d H:i" }} 완료 · {{ job.vehicle_model }} · 정비 금액 {{ job.final_total_krw|comma }}원</p>
+      <ul>
+        {% for line in job.lines.all %}
+          <li>{{ line.description }} · {{ line.quantity|floatformat:"-2" }}{{ line.unit }} · {{ line.amount_krw|comma }}원</li>
+        {% empty %}
+          {% for item in job.items %}<li>{{ item.title }} · {{ item.amount_krw|comma }}원</li>{% empty %}<li>세부 항목 미등록</li>{% endfor %}
+        {% endfor %}
+      </ul>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="order" value="{{ job.pk }}">
+        {% if not job.booking_id and not job.intake_ownership_id %}
+          <p>방문 차량의 실물 번호판을 확인하고 회원 앱의 차량 QR을 읽어 주세요.</p>
+          {% include "core/vehicle_qr_input.html" with required=True %}
+        {% endif %}
+        <label><input type="checkbox" name="confirm" value="yes" required> 차량과 정비 내역을 확인했습니다.</label>
+        <button type="submit" class="button">인증 정비기록 발급</button>
+      </form>
+    </section>
+  {% empty %}
+    <p>인증 대기 중인 작업이 없습니다.</p>
+  {% endfor %}
+  {% if page.has_previous %}<a href="?page={{ page.previous_page_number }}&amp;q={{ query|urlencode }}">이전</a>{% endif %}
+  {% if page.has_next %}<a href="?page={{ page.next_page_number }}&amp;q={{ query|urlencode }}">다음</a>{% endif %}
+</div>
+<script src="{% static 'core/work_order_qr.js' %}" defer></script>
+{% endblock %}

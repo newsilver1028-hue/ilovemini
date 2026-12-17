@@ -58,9 +58,9 @@ class PartnerNaverLoginStartView(APIView):
         if not settings.NAVER_CLIENT_ID or not settings.NAVER_CLIENT_SECRET or not settings.NAVER_REDIRECT_URI:
             messages.error(request, "네이버 로그인 설정을 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.")
             return redirect("partner_admin:login")
-        partner = Partner.objects.filter(
-            pk=request.query_params.get("partner_id"), is_active=True,
-        ).first()
+        key = request.query_params.get("partner_id", "")
+        partner = (Partner.objects.filter(pk=key, is_active=True).first()
+                   if re.fullmatch(r"[1-9][0-9]{0,17}", key) else None)
         if partner is None:
             messages.error(request, "신청할 협력업체를 선택해 주세요.")
             return redirect("partner_admin:login")
@@ -84,6 +84,13 @@ def partner_login_redirect(error):
     return redirect(settings.ADMIN_CUSTOM_ORIGIN + "/partner-admin/login/?naver_error=" + error)
 
 
+def partner_access(user, partner_id):
+    from django.db.models import Q
+    return PartnerStaff.objects.filter(
+        user=user, partner_id=partner_id, is_active=True, partner__is_active=True,
+    ).filter(Q(can_manage_bookings=True) | Q(can_verify_records=True)).exists()
+
+
 def partner_user_for_naver_profile(profile, partner):
     identity = NaverIdentity.objects.select_related("user").filter(
         subject=str(profile.get("id", ""))
@@ -91,14 +98,9 @@ def partner_user_for_naver_profile(profile, partner):
     if identity is None:
         return None
     user = identity.user
-    if not user.is_active or user.is_superuser:
+    if not user.is_active or user.is_superuser or AppReviewAccount.objects.filter(user=user).exists():
         return None
-    staff = PartnerStaff.objects.filter(
-        user=user,
-        partner=partner,
-        is_active=True,
-        partner__is_active=True,
-    ).exists()
+    staff = partner_access(user, partner.pk)
     return identity, user, staff
 
 
@@ -146,25 +148,22 @@ def complete_partner_naver_callback(attempt, state, code):
         return partner_login_redirect("not_registered")
     identity, user, has_partner_access = match
     sync_identity(identity, profile)
-    if not has_partner_access:
-        PartnerAccessRequest.objects.update_or_create(
-            partner=partner,
-            user=user,
-            defaults={
-                "status": PartnerAccessRequest.Status.PENDING,
-                "can_verify_records": False,
-                "can_manage_bookings": False,
-                "reviewed_by": None,
-                "reviewed_at": None,
-            },
-        )
-        attempt.delete()
-        return partner_login_redirect("approval_pending")
     ticket = secrets.token_urlsafe(32)
     with transaction.atomic():
-        attempt = NaverOAuthAttempt.objects.select_for_update().get(pk=attempt.pk)
-        if attempt.consumed_at or attempt.expires_at <= timezone.now():
+        attempt = NaverOAuthAttempt.objects.select_for_update().filter(pk=attempt.pk).first()
+        if not attempt or attempt.consumed_at or attempt.expires_at <= timezone.now():
             return partner_login_redirect("expired")
+        if not has_partner_access:
+            # A login retry must never reset a review or change its selected permissions.
+            if PartnerStaff.objects.filter(user=user, is_active=True).exclude(partner=partner).exists():
+                attempt.delete()
+                return partner_login_redirect("other_shop")
+            application, _ = PartnerAccessRequest.objects.get_or_create(partner=partner, user=user)
+            attempt.delete()
+            return partner_login_redirect({
+                "pending": "approval_pending", "rejected": "approval_rejected",
+                "approved": "access_disabled",
+            }[application.status])
         attempt.user = user
         attempt.ticket_digest = digest(ticket)
         attempt.consumed_at = timezone.now()
@@ -187,13 +186,11 @@ class PartnerNaverLoginCompleteView(View):
                 consumed_at__isnull=False,
                 expires_at__gt=timezone.now(),
                 user__isnull=False,
-            ).select_related("user").first()
+            ).first()
             if attempt is None:
                 return partner_login_redirect("expired")
             user = attempt.user
-            staff = PartnerStaff.objects.filter(
-                user=user, is_active=True, partner__is_active=True,
-            ).exists()
+            staff = partner_access(user, attempt.partner_id)
             if not staff or not user.is_active or user.is_superuser:
                 attempt.delete()
                 return partner_login_redirect("not_partner")

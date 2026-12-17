@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from django import forms
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Case, CharField, Count, F, Q, Value, When, Window
@@ -16,6 +16,7 @@ from django.views.decorators.http import require_http_methods
 
 from .models import Partner, PartnerBooking, PartnerWorkOrder as Order, PartnerWorkResource as Resource
 from .workshop_views import ACTIVE_WORK
+from .workshop_assignment import check_assignment, lock_shop, sync_booking_assignment
 
 
 class AssignmentForm(forms.Form):
@@ -45,15 +46,20 @@ def _assign(request, shop_ids, site):
     if not form.is_valid():
         return 400, "담당자와 작업대를 다시 확인해 주세요."
     fields = form.cleaned_data
+    partner_id = get_object_or_404(
+        Order.objects.only("partner_id"), pk=fields["work_order_id"], partner_id__in=shop_ids,
+    ).partner_id
+    lock_shop(partner_id)
     order = get_object_or_404(
-        Order.objects.select_for_update(), pk=fields["work_order_id"], partner_id__in=shop_ids,
+        Order.objects.select_for_update(), pk=fields["work_order_id"], partner_id=partner_id,
     )
     if order.status not in ACTIVE_WORK or fields["version"] != order.updated_at:
         return 409, "다른 화면에서 변경된 작업입니다. 최신 작업 내용을 확인하고 다시 배정해 주세요."
+    booking = None
     if order.booking_id:
         # A customer cancellation changes the booking, not the order version.
         booking = get_object_or_404(
-            PartnerBooking.objects.select_for_update().only("status"),
+            PartnerBooking.objects.select_for_update(),
             pk=order.booking_id, partner_id=order.partner_id,
         )
         if booking.status == PartnerBooking.Status.CANCELLED:
@@ -77,12 +83,17 @@ def _assign(request, shop_ids, site):
     new_id = resource.pk if resource else None
     if (order.technician_name, order.assigned_resource_id) == (name, new_id):
         return 200, "이미 같은 배정입니다."
+    try:
+        check_assignment(order.partner_id, booking, order.pk, resource, name)
+    except ValidationError as exc:
+        return 409, exc.messages[0]
     old = order.assigned_resource
     previous = str(old) if old and old.partner_id == order.partner_id else "없음"
     before = order.technician_name or "없음"
     order.technician_name = name
     order.assigned_resource = resource
     order.save(update_fields=["technician_name", "assigned_resource", "updated_at"])
+    sync_booking_assignment(order, booking)
     site.get_model_admin(Order).log_change(
         request, order,
         f"작업 현황판에서 배정 변경. 담당 {before} → {name or '없음'}, 자원 {previous} → {resource or '없음'}",
@@ -142,7 +153,7 @@ def workshop_board(request):
         jobs = jobs.filter(**{group: ""})
     jobs = jobs.annotate(
         group_count=Window(Count("pk"), partition_by=[F("partner_id"), F(group)])
-    ).select_related("partner").defer(
+    ).select_related("partner", "booking").defer(
         "partner__storefront_photo_data", "partner__representative_photo_data"
     ).order_by("partner_id", group, "created_at", "pk")
     page = Paginator(jobs, 48).get_page(request.GET.get("page"))

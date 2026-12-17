@@ -1,0 +1,64 @@
+{% extends 'core/workshop_desk_base.html' %}
+{% block desk %}
+<article>
+<h2>{{ shop.name }} {{ shop.branch_label }}</h2>
+<p class="actions"><a {% if kind == "customers" %}class="cta"{% endif %} href="?shop={{ shop.pk }}&amp;kind=customers">고객 · 차량</a>
+<a {% if kind == "parts" %}class="cta"{% endif %} href="?shop={{ shop.pk }}&amp;kind=parts">부품 · 초기 재고</a></p>
+<p>기존 프로그램에서 내보낸 자료를 <a href="?shop={{ shop.pk }}&amp;kind={{ kind }}&amp;template=1">CSV 양식 다운로드</a> 후 첫 행 아래에 붙여넣으세요. 한 번에 1,000행 · 2MB까지 가능합니다.</p>
+{% if kind == 'customers' %}
+<p>고객명과 연락처를 입력하세요. 같은 이름·연락처는 한 명으로 연결합니다. 차량은 한 줄에 한 대씩 차량번호와 차종을 함께 입력하세요. 전화번호의 앞자리 0을 유지하려면 셀을 텍스트로 지정하세요.</p>
+{% else %}
+<p>관리번호·부품명·현재고는 필수입니다. 실사 수량은 기본창고에 입고 기록으로 남습니다. 금액과 수량은 쉼표 없는 정수로 입력하세요. 소수점이 필요한 오일은 mL 단위로 환산하세요.</p>
+{% endif %}
+<p>기존 자료는 덮어쓰지 않습니다. 오류가 있으면 전체 등록을 중단합니다.</p>
+<div id="import-error" role="alert"></div>
+{% if error %}<p role="alert" class="tag warn">{{ error }}</p>{% endif %}
+<form id="workshop-import" method="post" enctype="multipart/form-data">{% csrf_token %}
+<div id="result" role="status">
+{% if token %}
+<div class="intro"><strong>{{ preview }}</strong><br>아직 저장되지 않았습니다. 확인 후 10분 안에 같은 파일을 다시 선택하세요. 매장과 파일이 일치해야 저장됩니다.</div>
+<input type="hidden" name="token" value="{{ token }}">
+{% endif %}
+</div>
+<label>CSV 파일<input type="file" required name="file" accept=".csv,text/csv"></label>
+<div class="actions"><button class="primary">{% if token %}확인한 자료 등록{% else %}저장 전 검토{% endif %}</button>{% if token %}<a href="">다시 시작</a>{% endif %}</div>
+</form></article>
+{% if not token %}
+<script>
+(() => {
+ const form = document.querySelector('#workshop-import'), file = form.elements.file;
+ const output = document.querySelector('#result'), error = document.querySelector('#import-error');
+ const button = form.querySelector('button');
+ file.addEventListener('change', () => {
+   output.replaceChildren();
+   button.textContent='저장 전 검토';
+   error.textContent='';
+ });
+ form.addEventListener('submit', async event => {
+   if (form.elements.token) return;
+   event.preventDefault();
+   if (button.disabled || !file.files.length) return;
+   const data = new FormData(form);
+   file.disabled = button.disabled = true;
+   error.textContent='';
+   try {
+     const response = await fetch(form.action, {method:'POST', body:data, cache:'no-store'});
+     if (!response.ok || response.redirected) throw Error();
+     const page = new DOMParser().parseFromString(await response.text(),'text/html');
+     const token = page.querySelector('input[name="token"]');
+     if (!token) {
+       error.textContent=page.querySelector('p[role="alert"]')?.textContent || '자료 형식을 확인하세요.';
+       return;
+     }
+     const preview = document.createElement('div');
+     preview.className='intro';
+     preview.textContent=page.querySelector('#result strong').textContent+' · 아직 저장되지 않았습니다. 10분 이내에 등록하세요.';
+     output.replaceChildren(preview,token);
+     button.textContent='확인한 자료 등록';
+   } catch { error.textContent='검토하지 못했습니다. 로그인 상태를 확인한 뒤 다시 시도하세요.'; }
+   finally { file.disabled = button.disabled = false; }
+ });
+})();
+</script>
+{% endif %}
+{% endblock %}

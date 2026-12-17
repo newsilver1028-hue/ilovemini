@@ -10,11 +10,36 @@ from .models import (
     PartnerWeeklySchedule,
     PartnerWorkResource,
 )
+from .workshop_assignment import (
+    LIVE, booking_keys, calendar_assignment, keys, reserved_intervals, resource_key, walk_in_conflict,
+)
 
 
 BOOKING_OVERLAP_REASON = "선택한 시간에 다른 예약이 있습니다. 정비 시간 또는 작업대를 확인해 주세요."
 
-ACTIVE_BOOKING_STATUSES = (PartnerBooking.Status.REQUESTED, PartnerBooking.Status.CONFIRMED)
+ACTIVE_BOOKING_STATUSES = LIVE
+
+
+def _capacity(partner):
+    resources = {}
+    for resource in PartnerWorkResource.objects.filter(partner=partner, is_active=True).only("kind", "name"):
+        resources.setdefault(resource.kind, set()).add(resource_key(resource))
+    return resources
+
+
+def _busy(intervals, start, end, resources, selected=None):
+    occupied = set()
+    for left, right, used in intervals:
+        if left < end and right > start:
+            # An unassigned reservation or a payment hold blocks the shop.
+            if not used:
+                return True
+            occupied.update(used)
+    if not occupied:
+        return False
+    if selected:
+        return bool(selected & occupied)
+    return not resources or any(not (group - occupied) for group in resources.values())
 
 
 def service_duration(partner, service_name):
@@ -79,36 +104,25 @@ def is_slot_available(partner, starts_at, duration_minutes, *, exclude_booking_i
     for hold in holds.exclude(pk=exclude_order).only("scheduled_at", "duration_minutes"):
         if hold.scheduled_at + timedelta(minutes=hold.duration_minutes) > starts_at:
             return False, BOOKING_OVERLAP_REASON
-    bookings = PartnerBooking.objects.filter(
-        partner=partner, status__in=ACTIVE_BOOKING_STATUSES,
-        scheduled_at__lt=end_at,
-    )
-    if exclude_booking_id:
-        bookings = bookings.exclude(pk=exclude_booking_id)
-    overlapping = []
-    for booking in bookings.only("scheduled_at", "duration_minutes", "assigned_resource_id"):
-        booking_end = booking.scheduled_at + timedelta(minutes=booking.duration_minutes or 60)
-        if booking.scheduled_at < end_at and booking_end > starts_at:
-            overlapping.append(booking)
+    resource = None
     if resource_id:
-        if any(not booking.assigned_resource_id or booking.assigned_resource_id == resource_id for booking in overlapping):
-            return False, BOOKING_OVERLAP_REASON
-    elif overlapping:
-        resources = list(PartnerWorkResource.objects.filter(partner=partner, is_active=True).values_list("pk", "kind"))
-        resource_groups = {}
-        for candidate_id, kind in resources:
-            resource_groups.setdefault(kind, []).append(candidate_id)
-        # An unassigned booking has unknown capacity and conservatively blocks
-        # the whole workshop. Otherwise offer the time if any configured
-        # resource remains free; previously any assigned booking blocked every
-        # resource and hid valid appointment times.
-        if any(not booking.assigned_resource_id for booking in overlapping):
-            return False, BOOKING_OVERLAP_REASON
-        if not resource_groups or any(
-            not any(all(booking.assigned_resource_id != candidate for booking in overlapping) for candidate in candidates)
-            for candidates in resource_groups.values()
-        ):
-            return False, BOOKING_OVERLAP_REASON
+        resource = PartnerWorkResource.objects.filter(partner=partner, is_active=True, pk=resource_id).first()
+        if not resource:
+            return False, "사용 가능한 정비사 또는 작업대를 선택해 주세요."
+    selected = keys(resource)
+    if exclude_booking_id:
+        row = PartnerBooking.objects.select_related("assigned_resource", "work_order__assigned_resource").filter(
+            partner=partner, pk=exclude_booking_id,
+        ).first()
+        if row and getattr(row, "work_order", None):
+            # A free-text mechanic may have no primary booking FK.
+            selected = (booking_keys(row) if row.assigned_resource_id == resource_id
+                        else keys(*calendar_assignment(row, resource)))
+    if selected and starts_at <= timezone.now() < end_at and walk_in_conflict(partner.pk, selected):
+        return False, BOOKING_OVERLAP_REASON
+    intervals = list(reserved_intervals(partner.pk, starts_at, end_at, exclude_booking_id))
+    if intervals and _busy(intervals, starts_at, end_at, _capacity(partner) if not selected else {}, selected):
+        return False, BOOKING_OVERLAP_REASON
     for block in PartnerScheduleBlock.objects.filter(partner=partner, starts_at__lt=end_at, ends_at__gt=starts_at):
         return False, "업체 사정으로 예약이 막힌 시간입니다. 다른 시간을 선택해 주세요."
     return True, ""
@@ -125,41 +139,40 @@ def available_slots(partner, day, service_name):
     current = _aware(day, opens_at)
     closing = _aware(day, closes_at)
     slots = []
-    active_bookings = list(PartnerBooking.objects.filter(
-        partner=partner, status__in=ACTIVE_BOOKING_STATUSES,
-        scheduled_at__lt=closing,
-    ).only("scheduled_at", "duration_minutes", "assigned_resource_id"))
+    intervals = list(reserved_intervals(partner.pk, current, closing))
     from .models import OilOrder
     for hold in OilOrder.objects.filter(partner=partner, status="waiting", expires__gt=timezone.now(),
             scheduled_at__lt=closing,scheduled_at__gt=current-timedelta(hours=8)).only("scheduled_at","duration_minutes"):
-        hold.assigned_resource_id = None
-        active_bookings.append(hold)
-    resources = list(PartnerWorkResource.objects.filter(partner=partner, is_active=True).values_list("pk", "kind"))
-    resource_groups = {}
-    for resource_id, kind in resources:
-        resource_groups.setdefault(kind, []).append(resource_id)
+        intervals.append((hold.scheduled_at, hold.scheduled_at + timedelta(minutes=hold.duration_minutes), set()))
+    resources = _capacity(partner)
     blocks = list(PartnerScheduleBlock.objects.filter(
         partner=partner, starts_at__lt=closing, ends_at__gt=current,
     ).only("starts_at", "ends_at"))
     while current + timedelta(minutes=duration) <= closing:
         end_at = current + timedelta(minutes=duration)
-        overlaps = [row for row in active_bookings if row.scheduled_at < end_at and row.scheduled_at + timedelta(minutes=row.duration_minutes or 60) > current]
-        if any(row.assigned_resource_id is None for row in overlaps):
-            busy = True
-        elif not overlaps:
-            busy = False
-        elif not resources:
-            busy = True
-        elif not resource_groups or any(
-            not any(all(row.assigned_resource_id != resource_id for row in overlaps) for resource_id in candidates)
-            for candidates in resource_groups.values()
-        ):
-            busy = True
-        else:
-            busy = False
+        busy = _busy(intervals, current, end_at, resources)
         busy = busy or any(row.starts_at < end_at and row.ends_at > current for row in blocks)
         ok = not busy and not _overlaps_break(pause, current, end_at)
         if ok and current > timezone.now():
             slots.append(timezone.localtime(current).isoformat())
         current += timedelta(minutes=interval)
     return {"configured": True, "duration_minutes": duration, "slots": slots}
+
+
+def confirmation_problem(booking):
+    if booking.scheduled_at <= timezone.now():
+        return "방문 희망 시간이 지났습니다. 고객과 새 시간을 정한 후 예약 상세에서 변경하세요."
+    available, reason = is_slot_available(booking.partner, booking.scheduled_at, booking.duration_minutes,
+                                         exclude_booking_id=booking.pk, resource_id=booking.assigned_resource_id)
+    return "" if available else reason
+
+
+def check_linked_completion(booking, outcome):
+    if outcome != "completed" or booking.status != "confirmed":
+        return
+    from django.core.exceptions import ValidationError
+    from .models import PartnerWorkOrder
+    from .workshop_views import ACTIVE_WORK
+    if PartnerWorkOrder.objects.filter(booking=booking, partner_id=booking.partner_id,
+                                       status__in=ACTIVE_WORK).exists():
+        raise ValidationError("이미 접수한 정비입니다. 업체 작업지시에서 완료해 주세요.")

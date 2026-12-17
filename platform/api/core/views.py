@@ -1105,9 +1105,11 @@ class PartnerBookingViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"], url_path="respond")
     @transaction.atomic
     def respond(self, request, pk=None):
-        # Re-read under a row lock: get_object() may have observed a state
-        # superseded by a concurrent cancellation or confirmation.
-        booking = get_object_or_404(PartnerBooking.objects.select_for_update(), pk=self.get_object().pk)
+        # Match the lock order used by the calendar and the workshop inbox.
+        snapshot = self.get_object()
+        get_object_or_404(Partner.objects.select_for_update(), pk=snapshot.partner_id)
+        booking = get_object_or_404(PartnerBooking.objects.select_for_update(),
+                                    pk=snapshot.pk, partner_id=snapshot.partner_id)
         if not PartnerStaff.objects.filter(user=request.user, partner=booking.partner,
                 is_active=True, can_manage_bookings=True, partner__is_active=True).exists():
             return Response({"detail": "이 업체의 예약 관리 권한이 없습니다."}, status=status.HTTP_403_FORBIDDEN)
@@ -1123,6 +1125,11 @@ class PartnerBookingViewSet(viewsets.ModelViewSet):
             return Response({"detail": "이미 종료된 예약입니다."}, status=status.HTTP_409_CONFLICT)
         if outcome not in allowed:
             return Response({"detail": "대기 중인 요청은 확정·거절, 확정된 예약은 완료 처리할 수 있습니다."}, status=status.HTTP_400_BAD_REQUEST)
+        if outcome == PartnerBooking.Status.CONFIRMED:
+            from .booking_schedule import confirmation_problem
+            problem = confirmation_problem(booking)
+            if problem:
+                return Response({"detail": problem}, status=status.HTTP_409_CONFLICT)
         # The order completion transaction handles stock, vehicle history and
         # the booking notification together. Older apps can still send this POST.
         if outcome == PartnerBooking.Status.COMPLETED and _linked_work(booking.pk, booking.partner_id).exists():
