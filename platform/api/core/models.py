@@ -482,6 +482,9 @@ class PartnerBooking(models.Model):
     def clean(self):
         super().clean()
         self.check_prepaid_completion()
+        if self.status == "rejected" and not (self.partner_note or "").strip():
+            from django.core.exceptions import ValidationError
+            raise ValidationError({"partner_note": "고객에게 전달할 예약 거절 사유를 입력해 주세요."})
 
     class Status(models.TextChoices):
         REQUESTED = "requested", "접수 대기"
@@ -655,6 +658,8 @@ class PartnerWorkOrder(models.Model):
     customer = models.ForeignKey("PartnerCustomer", on_delete=models.SET_NULL, null=True, blank=True, related_name="work_orders", verbose_name="등록 고객")
     partner_vehicle = models.ForeignKey("PartnerVehicle", on_delete=models.SET_NULL, null=True, blank=True, related_name="work_orders", verbose_name="업체 차량대장")
     vehicle = models.ForeignKey(Vehicle, on_delete=models.SET_NULL, null=True, blank=True, related_name="partner_work_orders", verbose_name="등록 차량")
+    app_estimate = models.ForeignKey("ServiceEstimate", on_delete=models.PROTECT, null=True, blank=True,
+                                     editable=False, related_name="+", verbose_name="연결된 앱 견적")
     intake_ownership = models.ForeignKey(VehicleOwnership, on_delete=models.SET_NULL, null=True, blank=True,
                                          editable=False, related_name="+", verbose_name="현장 QR 접수 당시 차량 등록")
     verified_entry = models.OneToOneField(LedgerEntry, on_delete=models.SET_NULL, null=True, blank=True,
@@ -826,6 +831,7 @@ class PartnerDailyClose(models.Model):
     note = models.CharField("마감 메모", max_length=500, blank=True)
     closed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="partner_daily_closes")
     closed_at = models.DateTimeField("마감 시각", auto_now_add=True)
+    reopened_at = models.DateTimeField("재마감 대기 시각", null=True, blank=True)
 
     class Meta:
         verbose_name = "일일 매출 마감"

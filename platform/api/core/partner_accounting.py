@@ -7,6 +7,11 @@ from django.utils import timezone
 from .models import PartnerDailyClose, PartnerFinancialEntry, PartnerPayment, PartnerWorkOrder
 
 
+def closed_days(partner_id):
+    """For writes, first lock the shop, even for a day with no close row yet."""
+    return PartnerDailyClose.objects.filter(partner_id=partner_id, reopened_at__isnull=True)
+
+
 def _work_order_only(close):
     """Undated manual receipts cannot safely be assigned to a cash day."""
     def amounts(rows):
@@ -36,7 +41,7 @@ def daily_collections(close):
         pos = getattr(close, f"expected_{method}_krw")
         manual = collected.get(method, 0)
         counted = getattr(close, f"counted_{method}_krw")
-        rows.append(dict(label=label, pos=pos, manual=manual, expected=pos + manual,
+        rows.append(dict(method=method, label=label, pos=pos, manual=manual, expected=pos + manual,
                          counted=counted, difference=counted - pos - manual))
     other_refund = PartnerPayment.objects.filter(
         partner_id=close.partner_id, cancelled_at__date=close.business_date,
@@ -59,8 +64,8 @@ def daily_collections(close):
     }
 
 
-def refresh_daily_close_expected(partner_id, day):
-    """Reconcile a day's POS sales and refunds after late webhook events."""
+def pos_totals(partner_id, day):
+    """Capture gross sales on the payment day and refunds on the cancellation day."""
     tz = timezone.get_current_timezone()
     start = timezone.make_aware(datetime.combine(day, time.min), tz)
     end = timezone.make_aware(datetime.combine(day + timedelta(days=1), time.min), tz)
@@ -76,9 +81,21 @@ def refresh_daily_close_expected(partner_id, day):
         cancelled_at__gte=start,
         cancelled_at__lt=end,
     ).aggregate(total=Sum("cancelled_amount_krw"))["total"] or 0
-    PartnerDailyClose.objects.filter(partner_id=partner_id, business_date=day).update(
+    return dict(
         expected_cash_krw=totals.get(PartnerPayment.Method.CASH, 0),
         expected_card_krw=totals.get(PartnerPayment.Method.CARD, 0) + totals.get(PartnerPayment.Method.EASY_PAY, 0),
         expected_transfer_krw=totals.get(PartnerPayment.Method.TRANSFER, 0),
         expected_refund_krw=refunds,
     )
+
+
+def refresh_daily_close_expected(partner_id, day):
+    """A late POS event must be retained but cannot silently rewrite a closed day.
+
+    The POS receiver holds the shop lock through the entire payment transaction.
+    A refund on another date has no effect on the original day's gross sales.
+    """
+    rows = PartnerDailyClose.objects.filter(partner_id=partner_id, business_date=day)
+    if rows.exists():
+        totals = pos_totals(partner_id, day)
+        rows.exclude(**totals).update(**totals, reopened_at=timezone.now())

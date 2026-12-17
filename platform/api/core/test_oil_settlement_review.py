@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from . import test_workshop_audit as workshop, test_workshop_receipts as receipts
-from .models import (OilOrder, OilPackage, OilSettlementCheck as Check, PartnerBooking, PartnerDailyClose,
+from .models import (LedgerEntry, OilOrder, OilPackage, OilSettlementCheck as Check, PartnerBooking, PartnerDailyClose,
                      PartnerFinancialEntry as Income, PartnerPackageSettlement as Entry,
                      PartnerPayment, WorkshopReceipt)
 from .oil_checkout import reconcile
@@ -107,6 +107,28 @@ class SettlementReviewTests(TestCase):
         self.fetch.side_effect = requests.Timeout()
         self.assertEqual(self.client.post(self.url, {"action":"check"}).status_code, 503)
         self.assertEqual(Entry.objects.get().state, "review")
+
+    def test_customer_record_after_review_uses_net_not_settlement(self):
+        self.assertEqual(self.refund(20000), "review")
+        self.assertEqual(self.client.post(self.url, self.decision("keep")).status_code, 302)
+        self.client.force_login(self.worker)
+        url = reverse("partner_admin:package-settlements")
+        self.assertEqual(self.client.post(url, {"action": "due", "id": self.entry.pk}).status_code, 302)
+        entry = LedgerEntry.objects.get()
+        self.assertEqual((entry.amount_krw, entry.line_items[0]["amount_krw"]), (145000, 145000))
+        self.assertEqual(self.client.get(url).context["due"], 66000)
+
+    def test_shop_cannot_verify_a_mismatched_transfer_even_with_correct_input(self):
+        self.complete()
+        self.assertEqual(self.client.post(self.url, self.payout()).status_code, 302)
+        Check.objects.filter(action="paid").update(settlement_krw=65000)
+        self.client.force_login(self.worker)
+        url = reverse("partner_admin:package-settlements")
+        self.assertNotContains(self.client.get(url), 'name="received_amount"')
+        body = dict(id=self.entry.pk, action="received", verified="on", received_amount=66000)
+        self.assertEqual(self.client.post(url, body).status_code, 409)
+        self.entry.refresh_from_db()
+        self.assertEqual((self.entry.state, self.entry.received_at), ("due", None))
 
     def test_paid_then_full_refund_preserves_receipt_and_prevents_repayment(self):
         self.complete()

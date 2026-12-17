@@ -13,6 +13,7 @@
 <a href="{% url 'partner_admin:index' %}">업체 홈</a>
 <p>유엠 결제가 확인되면 예약과 약정 공임·필터비가 자동 등록됩니다. 현장 수납·일마감에서 제외되며 실제 송금은 별도입니다.</p>
 <p>포함 항목은 다시 청구하지 마세요. 추가 작업은 고객이 동의한 별도 견적으로 접수하세요.</p>
+<p>교환을 완료하면 인증 담당자는 고객 차계부에 정비기록을 발급합니다. 예약 관리만 가능한 직원이 완료하면 인증 대기 목록에 등록됩니다.</p>
 <div class="ledger"><strong>작업 전 정산 예정</strong><strong>{{ expected|comma }}원</strong></div>
 <div class="ledger"><strong>작업 완료 · 입금 대기</strong><strong>{{ due|comma }}원</strong></div>
 {% if held %}<p><a href="?state=review">정산 보류 {{ held }}건</a> · 작업 전 본사에 결제 상태를 확인해 주세요.</p>{% endif %}
@@ -21,6 +22,7 @@
 <article class="ledger">
 <div><small>{{ row.partner }} · {{ row.created_at|date:"Y.m.d" }}</small>{% if row.booking and not row.invalid_booking_link %}<a href="{% url 'partner_admin:core_partnerbooking_change' row.booking_id %}">{{ row.booking.scheduled_at|date:"Y.m.d H:i" }} · {{ row.booking.vehicle.plate_number }} · {{ row.booking.service_type }}</a>{% endif %}<small>{{ row.reference }}</small><b>{{ row.get_state_display }}</b>
 {% if row.completed_at %}<small>작업 완료 {{ row.completed_at|date:"Y.m.d H:i" }}</small>{% endif %}
+{% if row.record_status %}<small>{{ row.record_status }}</small>{% endif %}
 {% if row.transfer_checked %}<small>본사 실지급 대조 완료</small>{% elif row.received_at %}<small>업체 입금 확인 · 본사 대조 전</small>{% endif %}
 {% if row.received_at %}<small>입금 확인 {{ row.received_at|date:"Y.m.d H:i" }}</small>{% endif %}</div>
 <div><strong>{{ row.total|comma }}원</strong><small>공임 {{ row.labor|comma }}원 + 필터 {{ row.filters|comma }}원</small></div>
@@ -29,7 +31,14 @@
 {% else %}
 <form method="post">{% csrf_token %}<input type="hidden" name="id" value="{{ row.pk }}">
 {% if row.state == 'open' %}{% if not row.booking_id %}<button class="cancel" name="action" value="void">기록 취소</button>{% endif %} <button name="action" value="due">교환 완료</button>
-{% elif row.state == 'due' %}{% if row.transfer_checked %}<label>실제 입금액(원) <input name="received_amount" inputmode="numeric" pattern="[0-9]+" required autocomplete="off"></label>{% endif %}<label><input type="checkbox" name="verified" required> 실제 입금액 일치</label><button name="action" value="received">입금 확인 저장</button>
+{% elif row.state == 'due' %}
+  {% if row.transfer_checked %}
+    <label>실제 입금액(원) <input name="received_amount" inputmode="numeric" pattern="[0-9]+" required autocomplete="off"></label>
+    <label><input type="checkbox" name="verified" required> 실제 입금액 일치</label>
+    <button name="action" value="received">입금 확인 저장</button>
+  {% else %}
+    <small>본사 실지급 대조 대기 중</small><small>대조가 끝나면 실제 입금액을 입력할 수 있습니다.</small>
+  {% endif %}
 {% elif row.state == 'review' %}<small>결제 확인 중 · 작업과 정산을 보류하세요.</small>{% endif %}</form>
 {% endif %}
 </article>

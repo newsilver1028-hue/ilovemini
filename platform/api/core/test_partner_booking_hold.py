@@ -6,6 +6,7 @@ from django.urls import reverse
 from openpyxl import load_workbook
 
 from . import test_workshop_audit as fixtures
+from .test_settlement_booking_links import paid_booking
 from .models import (PartnerBooking, PartnerCustomer, PartnerPackageSettlement as Entry,
                      PartnerPart, PartnerPayment, PartnerStockMovement, PartnerWorkOrder)
 
@@ -45,10 +46,11 @@ class PartnerBookingHoldTests(TestCase):
         ordinary.refresh_from_db()
         self.assertEqual(ordinary.status, PartnerBooking.Status.COMPLETED)
         prepaid = fixtures.WorkshopAuditTests.booking(self)
-        entry = Entry.objects.create(partner=self.partner, booking=prepaid, reference="um-test", labor=10000)
+        entry = paid_booking(prepaid)
         self.assertEqual(self.complete(prepaid).status_code, 302)
         entry.refresh_from_db()
         self.assertEqual(entry.state, Entry.State.DUE)
+        self.assertEqual(PartnerWorkOrder.objects.get(booking=prepaid).verified_entry.amount_krw, 165000)
 
     def test_queue_and_export_show_korean_dates_without_changing_work_order_id(self):
         at = datetime(2024, 12, 31, 15, 20, tzinfo=dt_timezone.utc)

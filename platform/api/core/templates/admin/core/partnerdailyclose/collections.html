@@ -1,11 +1,32 @@
 {% extends "admin/change_form.html" %}
 {% load partner_format %}
+{% block object-tools %}
+{{ block.super }}
+{% if original and not reopen_version %}
+<details class="module" style="clear:both;padding:12px">
+<summary style="cursor:pointer">마감 다시 열기</summary>
+<form method="post" action="{% url 'partner_admin:partner-daily-reopen' original.pk %}">
+{% csrf_token %}
+<input type="hidden" name="version" value="{{ close_version }}">
+<p>수납을 추가하거나 취소하려면 먼저 마감을 다시 여세요. 담당자와 사유가 변경 이력에 남습니다.</p>
+<label for="reopen-reason">사유</label>
+<input id="reopen-reason" name="reason" maxlength="160" required>
+<button class="button" type="submit">재마감 대기로 변경</button>
+</form>
+</details>
+{% endif %}
+{% endblock %}
 {% block form_top %}
 {{ block.super }}
 <section id="collections" class="module" style="padding:12px 0;line-height:1.6">
 <h2>현장 입금 대조 · POS와 미수 회수</h2>
+{% if reopen_version %}
+<input type="hidden" name="_reopen_version" value="{{ reopen_version }}">
+<p class="errornote">재마감 대기 · 마감을 다시 열었거나 POS 거래가 뒤늦게 반영됐습니다. 수납 정정이 끝나면 실제 입금액을 다시 대조해 저장하세요.</p>
+{% endif %}
+{% if not_saved %}<p class="errornote">저장하지 않았습니다. 순수납 합계와 별개로 현금, 카드·간편결제, 계좌이체, 환불이 각각 일치해야 합니다.</p>{% endif %}
 {% if collections %}
-<p>저장한 실제 수납액에서 POS 승인과 유효한 미수 회수액을 뺀 차이입니다. 환불은 환불일에 한 번만 차감합니다.</p>
+<p>입력한 실제 수납액에서 POS 승인과 유효한 미수 회수액을 뺀 차이입니다. 환불은 환불일에 한 번만 차감합니다.</p>
 <div style="overflow-x:auto">
 <table style="width:100%;white-space:nowrap">
 <thead><tr><th>구분</th><th>POS</th><th>미수 회수</th><th>대조 기준</th><th>실제 입력</th><th>차이(원)</th></tr></thead>
@@ -18,10 +39,11 @@
 {% if collections.difference %}<p class="errornote">순수납 차이 {{ collections.difference|comma }}원 · 중복 입력, 미등록 입금, 실환불 내역을 확인하세요.</p>{% endif %}
 <p>별도 확인 · 일반 입금 장부 {{ collections.other_income|comma }}원 · 기타 수단 미수 회수 {{ collections.other_receipts|comma }}원 · 기타 수단 POS 승인 {{ collections.other_pos|comma }}원 / 환불 {{ collections.other_refund|comma }}원</p>
 {% if collections.work_order_only %}<p>당일 완료 작업 중 POS·미수 회수로 확인되지 않는 수납 {{ collections.work_order_only|comma }}원 · 실제 입금일과 일반 장부 중복 여부를 확인하세요.</p>{% endif %}
-<p>작업지시서에만 적은 수납액, 일반 입금 장부, 기타 결제수단, 유엠 선결제는 자동 합산하지 않습니다. POS 건은 미수 회수에 다시 등록하지 마세요. 회수 기록을 취소하면 해당 입금일의 대조표에 반영됩니다.</p>
 {% else %}
-<p>실제 받은 금액에 현장 미수 회수도 포함하세요. 환불은 따로 입력합니다. 저장 후 이 화면에서 수단별 차이를 확인할 수 있습니다.</p>
+<p>영업일별로 POS 승인과 미수 회수액을 합쳐 실제 받은 금액을 입력하세요. 간편결제는 카드에 포함하고 환불은 따로 입력하세요. 어느 한 수단이라도 차이가 나면 저장하지 않고 대조표를 표시합니다.</p>
 {% endif %}
+<p>작업지시서에만 적은 수납액, 일반 입금 장부, 기타 결제수단, 유엠 선결제는 자동 합산하지 않습니다. POS 건은 미수 회수에 다시 등록하지 마세요. 마감하면 현장 수납과 취소가 잠깁니다.</p>
 <a href="{% url 'partner_admin:workshop-receivables' %}?mode=history{% if original %}&amp;shop={{ original.partner_id }}{% endif %}">미수 회수 내역 확인</a>
+ · <a href="{% url 'partner_admin:core_partnerpayment_changelist' %}">POS 내역 확인</a>
 </section>
 {% endblock %}

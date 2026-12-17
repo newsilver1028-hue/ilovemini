@@ -27,6 +27,7 @@ PUBLIC_MODELS = {models.Partner, models.PartnerImage, models.PartnerServiceCateg
 MEMBER_MODELS = {models.Vehicle, models.VehicleOwnership, models.VehiclePlateHistory,
     models.LedgerEntry, models.Reminder, models.PointTransaction, models.AttendanceCheckin,
     models.PointRedemptionRequest, models.PartnerBooking, models.PartnerStaff,
+    models.PartnerPackageSettlement, models.PartnerWorkOrder,
     models.MemberPreference, models.NaverIdentity, models.AppleIdentity,
     models.RecordCorrectionRequest, models.MaintenanceRecommendation, models.ServiceEstimate,
     get_user_model()}
@@ -35,6 +36,9 @@ MEMBER_MODELS = {models.Vehicle, models.VehicleOwnership, models.VehiclePlateHis
 @receiver(post_delete, dispatch_uid='app-sync-delete')
 def changed(sender, instance, using='default', **kwargs):
     if kwargs.get('raw') or sender not in PUBLIC_MODELS | MEMBER_MODELS:
+        return
+    # Linked jobs affect whether the app directs staff to the workshop.
+    if sender in (models.PartnerWorkOrder, models.PartnerPackageSettlement) and not instance.booking_id:
         return
     field = 'public_revision' if sender in PUBLIC_MODELS else 'member_revision'
     transaction.on_commit(lambda: models.AppRuntimeSettings.objects.using(using).filter(pk=1).update(**{field: F(field)+1}), using=using)

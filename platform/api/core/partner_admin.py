@@ -647,9 +647,9 @@ class PartnerAdminSite(AdminSite):
         add_sheet("작업자작업대", ["업체", "구분", "이름", "사용"],
             PartnerWorkResource.objects.filter(partner_id__in=partner_ids).select_related("partner").order_by("partner_id", "pk"),
             lambda x: [x.partner.name, x.get_kind_display(), x.name, x.is_active])
-        add_sheet("일일마감", ["마감 ID", "업체 ID", "업체", "영업일", "POS 현금", "실제 현금", "현금 차이", "POS 카드", "실제 카드", "카드 차이", "POS 이체", "실제 이체", "이체 차이", "POS 환불", "실제 환불", "환불 차이", "메모"],
+        add_sheet("일일마감", ["마감 ID", "업체 ID", "업체", "영업일", "POS 현금", "실제 현금", "현금 차이(POS 기준)", "POS 카드", "실제 카드", "카드 차이(POS 기준)", "POS 이체", "실제 이체", "이체 차이(POS 기준)", "POS 환불", "실제 환불", "환불 차이(POS 기준)", "메모", "마감 상태"],
             PartnerDailyClose.objects.filter(partner_id__in=partner_ids).select_related("partner").order_by("partner_id", "business_date"),
-            lambda x: [x.pk, x.partner_id, x.partner.name, x.business_date.isoformat(), x.expected_cash_krw, x.counted_cash_krw, x.counted_cash_krw-x.expected_cash_krw, x.expected_card_krw, x.counted_card_krw, x.counted_card_krw-x.expected_card_krw, x.expected_transfer_krw, x.counted_transfer_krw, x.counted_transfer_krw-x.expected_transfer_krw, x.expected_refund_krw, x.counted_refund_krw, x.counted_refund_krw-x.expected_refund_krw, x.note])
+            lambda x: [x.pk, x.partner_id, x.partner.name, x.business_date.isoformat(), x.expected_cash_krw, x.counted_cash_krw, x.counted_cash_krw-x.expected_cash_krw, x.expected_card_krw, x.counted_card_krw, x.counted_card_krw-x.expected_card_krw, x.expected_transfer_krw, x.counted_transfer_krw, x.counted_transfer_krw-x.expected_transfer_krw, x.expected_refund_krw, x.counted_refund_krw, x.counted_refund_krw-x.expected_refund_krw, x.note, "재마감 대기" if x.reopened_at else "마감"])
 
         # Include the booking rules and reservations required to reconstruct a
         # workshop calendar. Row IDs and foreign keys are stable restore keys.
@@ -1092,6 +1092,9 @@ class PartnerBookingAdmin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
         sync_calendar_assignment(obj, previous)
         if obj.status != previous["status"]:
+            if obj.status == PartnerBooking.Status.COMPLETED:
+                from .prepaid_records import finish_prepaid
+                finish_prepaid(request, obj)
             def notify_customer():
                 try:
                     from .push import send_booking_status_notification

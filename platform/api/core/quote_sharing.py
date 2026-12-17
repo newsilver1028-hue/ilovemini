@@ -75,6 +75,13 @@ def quote_snapshot(context):
     return json.loads(json.dumps(snapshot, cls=DjangoJSONEncoder))
 
 
+def quote_matches_share(order, share):
+    current = quote_snapshot(work_order_quote_context(order))
+    fields = ("items", "total_krw", "vehicle_model", "plate_number", "odometer_km", "customer_concern",
+              "inspection_notes", "note", "contact_phone", "customer_name")
+    return bool(share.snapshot) and all(share.snapshot.get(key) == current.get(key) for key in fields)
+
+
 def invalidate_changed_work_order_quote(order):
     """An approval is valid only for the exact customer-visible quotation."""
     if order.quote_status not in (PartnerWorkOrder.QuoteStatus.APPROVED, PartnerWorkOrder.QuoteStatus.DECLINED):
@@ -82,10 +89,7 @@ def invalidate_changed_work_order_quote(order):
     share = order.quote_shares.filter(revoked_at__isnull=True, quote_revision=order.quote_revision).order_by("-created_at").first()
     if not share:
         return
-    current = quote_snapshot(work_order_quote_context(order))
-    fields = ("items", "total_krw", "vehicle_model", "plate_number", "odometer_km", "customer_concern",
-              "inspection_notes", "note", "contact_phone", "customer_name")
-    if share.snapshot and all(share.snapshot.get(key) == current.get(key) for key in fields):
+    if quote_matches_share(order, share):
         return
     order.quote_shares.filter(revoked_at__isnull=True).update(revoked_at=timezone.now())
     order.quote_revision += 1

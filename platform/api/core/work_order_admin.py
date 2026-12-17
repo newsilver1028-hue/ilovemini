@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models import F, Q, Value
 from django.db.models.functions import Replace
 from django.http import Http404
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, redirect
 from .workshop_views import ACTIVE_WORK, WorkflowFilter, payment_summary
 from django.urls import path, reverse
 from django.utils.html import format_html, format_html_join
@@ -18,6 +18,7 @@ from .member_display import member_nickname
 from .models import PartnerBooking, PartnerStaff, PartnerWorkOrder, Partner, PartnerCustomer, PartnerVehicle, PartnerPart, PartnerWorkOrderLine, PartnerStockMovement, PartnerPayment, PartnerServicePreset, PartnerWorkResource, PartnerQuoteShare
 from .partner_admin import is_system_admin, staff_partners
 from .workshop_storage import allocated_quantities
+from .workshop_approval import ApprovalRequired, check_assignment, latest_estimate, send_revision, validate_approval
 from .workshop_assignment import lock_shop, prepare_order_assignment, sync_booking_assignment, validate_order_assignment
 
 
@@ -25,6 +26,8 @@ def _lock_completion_booking(booking_id, partner_id):
     booking = PartnerBooking.objects.select_for_update().get(pk=booking_id, partner_id=partner_id)
     if booking.status not in (PartnerBooking.Status.CONFIRMED, PartnerBooking.Status.COMPLETED):
         raise forms.ValidationError("확정 또는 완료된 예약만 정비 완료 처리할 수 있습니다. 예약 상태를 확인해 주세요.")
+    from .prepaid_records import check_prepaid
+    check_prepaid(booking)
     previous = booking.status
     booking.status = PartnerBooking.Status.COMPLETED
     booking.check_prepaid_completion()
@@ -64,6 +67,8 @@ class PartnerWorkOrderForm(forms.ModelForm):
         self.fields["customer"].queryset = PartnerCustomer.objects.filter(partner_id__in=partner_ids, is_active=True)
         self.fields["partner_vehicle"].queryset = PartnerVehicle.objects.filter(partner_id__in=partner_ids, is_active=True).select_related("customer")
         self.fields["assigned_resource"].queryset = PartnerWorkResource.objects.filter(partner_id__in=partner_ids, is_active=True)
+        self.fields["quote_status"].label = "공유 링크 응답"
+        self.fields["quote_revision"].label = "공유 링크 버전"
         self.fields["quote_status"].disabled = True
         self.fields["quote_revision"].disabled = True
         self.fields["quote_responded_at"].disabled = True
@@ -130,6 +135,12 @@ class PartnerWorkOrderForm(forms.ModelForm):
                 self.add_error("booking", "예약 상태가 변경되었거나 이미 접수된 예약입니다. 예약 목록을 다시 확인해 주세요.")
         if self.request and self.request.method == "POST" and partner and not self.errors:
             check_walk_in(self, data, partner)
+        from .models import PartnerDailyClose
+        paid = data.get("paid_amount_krw", 0)
+        if (partner and (paid != self.instance.paid_amount_krw or (paid and "payment_method" in self.changed_data))
+                and PartnerDailyClose.objects.filter(partner=partner, business_date=timezone.localdate(),
+                                                     reopened_at__isnull=True).exists()):
+            self.add_error("paid_amount_krw", "오늘 영업일은 이미 마감했습니다. 일일 매출 마감에서 다시 열어 주세요.")
         if data.get("paid_amount_krw", 0) > data.get("final_total_krw", 0):
             self.add_error("paid_amount_krw", "수납 금액이 최종 정비 금액보다 클 수 없습니다.")
         if data.get("status") == PartnerWorkOrder.Status.COMPLETED and data.get("final_total_krw", 0) < 0:
@@ -171,6 +182,11 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
                      name="workorder-verifications")] + super().get_urls()
 
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        if obj and obj.booking_id:
+            context["app_estimate"] = latest_estimate(obj.booking_id)
+            context["app_prepaid"] = bool(getattr(obj.booking, "oil_order", None))
+            context["can_send_revision"] = bool(obj.booking.customer_id and obj.booking.status in ("requested", "confirmed")
+                                                and self.has_change_permission(request, obj))
         scope = staff_partners(request, records=True)
         context["can_certify"] = obj.partner_id in scope if obj else scope.exists()
         context["show_intake_qr"] = (
@@ -409,6 +425,14 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
         if not change:
             obj.created_by = request.user
         if obj.status == PartnerWorkOrder.Status.COMPLETED and not obj.completed_at:
+            if not isinstance(form, PartnerWorkOrderForm) and obj.pk:
+                if obj.booking_id:
+                    obj.booking = _lock_completion_booking(obj.booking_id, obj.partner_id)
+                check_assignment(obj)
+                lines = list(obj.lines.all())
+                if not obj.final_total_krw:
+                    obj.final_total_krw = sum(line.amount_krw for line in lines)
+                validate_approval(obj, lines)
             obj.completed_at = timezone.now()
         if change and previous["quote_status"] == PartnerWorkOrder.QuoteStatus.SENT:
             # Any edit may change the customer-facing quote (inline items are
@@ -425,11 +449,23 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
         sync_booking_assignment(obj, assignment_booking)
 
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        # Catch only after Django has rolled back the parent, all inlines and
+        # pending commit callbacks. A declined job must never appear as closed.
+        try:
+            return super().changeform_view(request, object_id, form_url, extra_context)
+        except ApprovalRequired as exc:
+            self.message_user(request, exc.messages[0] + " 변경 내용은 저장되지 않았습니다.", messages.ERROR)
+            return redirect(request.path)
+
+    @transaction.atomic
     def save_related(self, request, form, formsets, change):
         super().save_related(request, form, formsets, change)
         order = form.instance
         lines = list(order.lines.all())
         line_total = sum(line.amount_krw for line in lines)
+        if line_total > 2_147_483_647:
+            raise ApprovalRequired("정비 항목 합계가 저장 가능한 금액을 초과했습니다.")
         if lines:
             PartnerWorkOrder.objects.filter(pk=order.pk).update(quoted_total_krw=line_total)
             order.quoted_total_krw = line_total
@@ -438,6 +474,14 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
                 order.final_total_krw = line_total
         from .quote_sharing import invalidate_changed_work_order_quote
         invalidate_changed_work_order_quote(order)
+        if order.status not in ("completed", "cancelled") and order.paid_amount_krw:
+            if "paid_amount_krw" in getattr(form, "changed_data", ()) or (
+                    order.booking_id and getattr(order.booking, "oil_order", None)):
+                validate_approval(order, lines)
+        if "_send_app_estimate" in request.POST:
+            estimate = send_revision(order, lines)
+            self.message_user(request, f"앱 견적 {estimate.revision}차 · {estimate.total_krw:,}원을 보냈습니다. 고객 승인 후 완료해 주세요.")
+            return
         was_completed = getattr(form, "_previous_status", None) == PartnerWorkOrder.Status.COMPLETED
         if order.status != PartnerWorkOrder.Status.COMPLETED or was_completed:
             return
@@ -446,6 +490,12 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
         if order.booking_id:
             booking = _lock_completion_booking(order.booking_id, order.partner_id)
             order.booking = booking
+
+        check_assignment(order)
+        approved = validate_approval(order, lines)
+        if approved and order.app_estimate_id != approved.pk:
+            PartnerWorkOrder.objects.filter(pk=order.pk).update(app_estimate=approved)
+            order.app_estimate = approved
 
         required = {}
         unlinked_parts = []

@@ -18,6 +18,8 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
 from .models import Partner, PartnerFinancialEntry as Entry, PartnerWorkOrder as Order, WorkshopReceipt
+from .partner_accounting import closed_days
+from .workshop_assignment import lock_shop
 
 SALT = "workshop.manual-collection.v1"
 
@@ -49,7 +51,10 @@ def _record(request, shops):
         raise PermissionDenied("화면을 새로 열고 다시 확인해 주세요.")
     if actor != request.user.pk:
         raise PermissionDenied
-    order = get_object_or_404(Order.objects.select_for_update(), pk=pk, partner_id__in=shops,
+    # Serialize day closure, collections and POS in the same shop -> order sequence.
+    partner_id = get_object_or_404(Order.objects.only("partner_id"), pk=pk, partner_id__in=shops).partner_id
+    lock_shop(partner_id)
+    order = get_object_or_404(Order.objects.select_for_update(), pk=pk, partner_id=partner_id, partner_id__in=shops,
                               status=Order.Status.COMPLETED)
     if order.updated_at.isoformat() != version or WorkshopReceipt.objects.filter(operation_id=nonce).exists():
         return pk, "작업 또는 수납 내역이 이미 변경됐습니다. 최신 잔액을 확인해 주세요."
@@ -62,6 +67,8 @@ def _record(request, shops):
             return pk, "취소 사유(1~160자)를 입력하고 기록 취소를 확인해 주세요."
         if receipt.voided_at or receipt.entry.amount_krw > order.paid_amount_krw:
             return pk, "이미 취소되었거나 잔액을 다시 확인해야 하는 기록입니다."
+        if closed_days(partner_id).filter(business_date=receipt.entry.occurred_at).exists():
+            return pk, "이미 마감한 입금입니다. 일일 매출 마감에서 원래 입금일을 다시 열어 주세요."
         receipt.voided_by = request.user
         receipt.voided_at = timezone.now()
         receipt.void_reason = reason
@@ -76,9 +83,12 @@ def _record(request, shops):
         amount = form.cleaned_data["amount"]
         if amount > order.final_total_krw - order.paid_amount_krw:
             return pk, "미수 잔액을 초과할 수 없습니다."
+        day = timezone.localdate()
+        if closed_days(partner_id).filter(business_date=day).exists():
+            return pk, "오늘 영업일은 이미 마감했습니다. 일일 매출 마감에서 다시 열어 주세요."
         order.paid_amount_krw += amount
         entry = Entry.objects.create(
-            partner_id=order.partner_id, work_order=order, kind=Entry.Kind.INCOME,
+            partner_id=order.partner_id, work_order=order, kind=Entry.Kind.INCOME, occurred_at=day,
             category="정비 미수 회수", amount_krw=amount, payment_method=form.cleaned_data["method"],
             counterparty=order.customer_name, note=form.cleaned_data["note"], created_by=request.user,
         )
@@ -140,8 +150,12 @@ def receivables(request):
                                   pk=_key(request.GET["order"]))
         events = _history(rows.filter(pk=order.pk))
         details = Paginator(events, 20).get_page(request.GET.get("page"))
+        days = {ctx["today"], *(event.entry.occurred_at for event in details)}
+        closes = dict(closed_days(order.partner_id).filter(business_date__in=days).values_list("business_date", "pk"))
+        ctx["today_close_id"] = closes.get(ctx["today"])
         for event in details:
-            if not event.voided_at:
+            event.close_id = closes.get(event.entry.occurred_at)
+            if not event.voided_at and not event.close_id:
                 event.token = _token(request.user, order, event)
         prior = Entry.objects.filter(work_order=order, partner_id=order.partner_id,
                                      kind=Entry.Kind.INCOME, workshop_receipt__isnull=True)

@@ -12,7 +12,7 @@ from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html
 from django.conf import settings
-from django.shortcuts import render
+from django.shortcuts import get_object_or_404, render
 import logging
 
 from .models import (
@@ -34,6 +34,8 @@ from .models import (
     PartnerServiceDuration,
 )
 from .partner_admin import active_staff_for, is_system_admin, partner_admin_site, staff_partners
+from .partner_accounting import closed_days, daily_collections, pos_totals
+from .workshop_assignment import lock_shop
 from .workshop_storage import MAX_STOCK, allocated_quantities
 
 
@@ -202,27 +204,100 @@ class PartnerServicePresetAdmin(PartnerScopedAdmin):
 class PartnerDailyCloseForm(forms.ModelForm):
     class Meta:
         model = PartnerDailyClose
-        fields = ("partner", "business_date", "expected_cash_krw", "counted_cash_krw", "expected_card_krw", "counted_card_krw", "expected_transfer_krw", "counted_transfer_krw", "expected_refund_krw", "counted_refund_krw", "note")
+        fields = ("partner", "business_date", "counted_cash_krw", "counted_card_krw",
+                  "counted_transfer_krw", "counted_refund_krw", "note")
+
+    def clean(self):
+        data = super().clean()
+        partner, day = data.get("partner"), data.get("business_date")
+        if not partner or not day or self.errors:
+            return data
+        if day > timezone.localdate():
+            self.add_error("business_date", "아직 시작하지 않은 영업일은 마감할 수 없습니다.")
+            return data
+
+        # ModelAdmin wraps validation and save in the same transaction. Lock
+        # before reading POS or receipts, including the first close of a day.
+        lock_shop(partner.pk)
+        current = PartnerDailyClose.objects.select_for_update().filter(partner=partner, business_date=day).first()
+        if self.instance.pk:
+            if (not current or current.pk != self.instance.pk or not current.reopened_at or
+                    current.reopened_at.isoformat() != self.data.get("_reopen_version")):
+                raise ValidationError("마감 상태가 변경됐습니다. 화면을 다시 열어 최신 금액을 확인해 주세요.")
+            self.previous = current
+        elif current:
+            raise ValidationError("이미 등록된 영업일입니다. 일일 매출 마감 목록에서 해당 날짜를 확인해 주세요.")
+
+        self.totals = pos_totals(partner.pk, day)
+        candidate = PartnerDailyClose(partner=partner, business_date=day, **self.totals,
+            **{name: amount for name, amount in data.items() if name.startswith("counted_")})
+        self.collections = daily_collections(candidate)
+        for row in self.collections["rows"]:
+            if row["difference"]:
+                self.add_error(f"counted_{row['method']}_krw",
+                    f"{row['label']} 대조 기준 {row['expected']:,}원과 {row['difference']:+,}원 차이가 납니다.")
+        if self.collections["refund_difference"]:
+            self.add_error("counted_refund_krw", f"환불 내역 {self.collections['refund']:,}원과 다릅니다.")
+        return data
 
 
 class PartnerDailyCloseAdmin(PartnerScopedAdmin):
     form = PartnerDailyCloseForm
     change_form_template = "admin/core/partnerdailyclose/collections.html"
-    list_display = ("business_date", "partner", "collection_link", "expected_cash_krw", "counted_cash_krw", "cash_variance", "expected_card_krw", "counted_card_krw", "card_variance", "expected_transfer_krw", "counted_transfer_krw", "transfer_variance", "expected_refund_krw", "counted_refund_krw", "refund_variance", "closed_by", "closed_at")
-    list_filter = ("partner", "business_date")
+    list_display = ("business_date", "partner", "close_state", "collection_link", "counted_cash_krw",
+                    "counted_card_krw", "counted_transfer_krw", "counted_refund_krw", "closed_by", "closed_at")
+    list_filter = ("partner", "business_date", ("reopened_at", admin.EmptyFieldListFilter))
     date_hierarchy = "business_date"
-    fields = ("partner", "business_date", ("expected_cash_krw", "counted_cash_krw"), ("expected_card_krw", "counted_card_krw"), ("expected_transfer_krw", "counted_transfer_krw"), ("expected_refund_krw", "counted_refund_krw"), "note", "closed_by", "closed_at")
-    readonly_fields = ("expected_cash_krw", "expected_card_krw", "expected_transfer_krw", "expected_refund_krw", "closed_by", "closed_at")
+    # POS-only model defaults are misleading on a new form. The reconciliation
+    # table shows both POS and manual collections, including any discrepancies.
+    readonly_fields = ("closed_by", "closed_at")
+    fields = PartnerDailyCloseForm.Meta.fields + readonly_fields
+
+    def get_changeform_initial_data(self, request):
+        data = super().get_changeform_initial_data(request)
+        data.setdefault("business_date", timezone.localdate())
+        shops = list(self.allowed_partner_ids(request)[:2])
+        if len(shops) == 1:
+            data.setdefault("partner", shops[0])
+        return data
+
+    def has_change_permission(self, request, obj=None):
+        return super().has_change_permission(request, obj) and (obj is None or obj.reopened_at is not None)
 
     def get_form(self, request, obj=None, **kwargs):
         form = super().get_form(request, obj, **kwargs)
-        if obj:
+        if obj and "partner" in form.base_fields:
             form.base_fields["partner"].disabled = True
             form.base_fields["business_date"].disabled = True
         return form
 
-    def _variance(self, obj, expected, counted):
-        return getattr(obj, counted) - getattr(obj, expected)
+    def get_urls(self):
+        return [path("<int:object_id>/reopen/", self.admin_site.admin_view(self.reopen),
+                     name="partner-daily-reopen")] + super().get_urls()
+
+    @transaction.atomic
+    def reopen(self, request, object_id):
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        rows = self.get_queryset(request)
+        partner_id = get_object_or_404(rows.only("partner_id"), pk=object_id).partner_id
+        lock_shop(partner_id)
+        close = get_object_or_404(rows.select_for_update(), pk=object_id, partner_id=partner_id)
+        reason = request.POST.get("reason", "").strip()
+        if close.reopened_at or close.closed_at.isoformat() != request.POST.get("version"):
+            self.message_user(request, "마감 상태가 변경됐습니다. 최신 내역을 확인해 주세요.", level="error")
+        elif not reason or len(reason) > 160:
+            self.message_user(request, "마감을 다시 여는 사유를 1~160자로 입력해 주세요.", level="error")
+        else:
+            close.reopened_at = timezone.now()
+            close.save(update_fields=["reopened_at"])
+            self.log_change(request, close, f"마감 다시 열기 · {reason}")
+            self.message_user(request, "재마감 대기로 변경했습니다. 수납을 정정한 후 실제 입금액을 다시 대조해 저장하세요.")
+        return HttpResponseRedirect(reverse("partner_admin:core_partnerdailyclose_change", args=[object_id]))
+
+    @admin.display(description="마감 상태")
+    def close_state(self, obj):
+        return "재마감 대기" if obj.reopened_at else "마감"
 
     @admin.display(description="입금 대조")
     def collection_link(self, obj):
@@ -230,45 +305,32 @@ class PartnerDailyCloseAdmin(PartnerScopedAdmin):
         return format_html('<a href="{}#collections">POS + 미수 회수</a>', url)
 
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
-        from .partner_accounting import daily_collections
+        form = context["adminform"].form
         if obj and obj.pk:
             saved = self.get_queryset(request).get(pk=obj.pk)
             context["collections"] = daily_collections(saved)
+            context["reopen_version"] = saved.reopened_at.isoformat() if saved.reopened_at else ""
+            context["close_version"] = saved.closed_at.isoformat()
+        if hasattr(form, "collections"):
+            context["collections"] = form.collections
+            context["not_saved"] = True
         return super().render_change_form(request, context, add, change, form_url, obj)
 
-    @admin.display(description="현금 차이(POS 기준)")
-    def cash_variance(self, obj):
-        return f"{self._variance(obj, 'expected_cash_krw', 'counted_cash_krw'):+,}원"
-
-    @admin.display(description="카드 차이(POS 기준)")
-    def card_variance(self, obj):
-        return f"{self._variance(obj, 'expected_card_krw', 'counted_card_krw'):+,}원"
-
-    @admin.display(description="이체 차이(POS 기준)")
-    def transfer_variance(self, obj):
-        return f"{self._variance(obj, 'expected_transfer_krw', 'counted_transfer_krw'):+,}원"
-
-    @admin.display(description="환불 차이(POS 기준)")
-    def refund_variance(self, obj):
-        return f"{self._variance(obj, 'expected_refund_krw', 'counted_refund_krw'):+,}원"
-
-    def formfield_for_dbfield(self, db_field, request, **kwargs):
-        field = super().formfield_for_dbfield(db_field, request, **kwargs)
-        if field and db_field.name.startswith("expected_"):
-            field.help_text = "POS 승인·취소 웹훅이 도착하면 해당 영업일의 시스템 합계가 다시 계산됩니다. 외부 단말 수납·환불은 실제 정산액에 직접 입력하세요."
-        return field
-
     def save_model(self, request, obj, form, change):
-        from .partner_accounting import refresh_daily_close_expected
-        if not change:
-            obj.closed_by = request.user
+        if change:
+            previous = form.previous
+            self.log_change(request, obj, (
+                f"재마감 전 내역 · {timezone.localtime(previous.closed_at):%Y-%m-%d %H:%M:%S} "
+                f"담당자 #{previous.closed_by_id} · 현금 {previous.counted_cash_krw:,}원 · "
+                f"카드 {previous.counted_card_krw:,}원 · 이체 {previous.counted_transfer_krw:,}원 · "
+                f"환불 {previous.counted_refund_krw:,}원 · 메모 {previous.note}"
+            ))
+            obj.closed_at = timezone.now()
+        obj.closed_by = request.user
+        obj.reopened_at = None
+        for name, amount in form.totals.items():
+            setattr(obj, name, amount)
         super().save_model(request, obj, form, change)
-        # An edit may have loaded POS totals before a late approval or cancellation.
-        refresh_daily_close_expected(obj.partner_id, obj.business_date)
-        obj.refresh_from_db()
-
-    def has_delete_permission(self, request, obj=None):
-        return False
 
 
 class PartStockFilter(admin.SimpleListFilter):
@@ -506,6 +568,10 @@ class PartnerFinancialEntryAdmin(PartnerScopedAdmin):
                 work_order = data.get("work_order")
                 if partner and work_order and partner.pk != work_order.partner_id:
                     self.add_error("work_order", "연결 작업과 업체가 일치하지 않습니다.")
+                if partner and data.get("kind") == PartnerFinancialEntry.Kind.INCOME and data.get("occurred_at"):
+                    lock_shop(partner.pk)
+                    if closed_days(partner.pk).filter(business_date=data["occurred_at"]).exists():
+                        self.add_error("occurred_at", "이미 마감한 영업일입니다. 일일 매출 마감에서 다시 열어 주세요.")
                 return data
 
         return PartnerFinanceForm

@@ -111,7 +111,7 @@ def prepare_order_assignment(form, data):
     partner, booking = data.get("partner"), data.get("booking")
     resource = data.get("assigned_resource")
     name = (data.get("technician_name") or "").strip()
-    if not partner or data.get("status") not in ACTIVE_WORK or form.errors:
+    if not partner or (data.get("status") not in ACTIVE_WORK and data.get("status") != "completed") or form.errors:
         return
     if form.instance.pk and not {"assigned_resource", "technician_name"} & set(form.changed_data):
         return

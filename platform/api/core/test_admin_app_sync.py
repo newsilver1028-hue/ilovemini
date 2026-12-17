@@ -21,6 +21,27 @@ class AdminAppSyncTests(TestCase):
         self.assertEqual(response['Cache-Control'],'private, no-store')
         self.assertIsNone(response.data['member_revision'])
 
+    def test_linked_job_and_receipt_alone_refresh_booking_status_after_commit(self):
+        from .models import PartnerBooking, PartnerPackageSettlement, PartnerWorkOrder
+        partner = Partner.objects.create(name="테스트 매장", is_active=True)
+        booking = PartnerBooking.objects.create(customer=self.member, partner=partner,
+                                                scheduled_at=timezone.now(), status="confirmed")
+        settlement = PartnerPackageSettlement.objects.create(
+            booking=booking, partner=partner, reference="test", labor=44000, state="due")
+        self.client.force_authenticate(self.member)
+        def revision():
+            return self.client.get("/api/app/sync/").data["member_revision"]
+        first = revision()
+        with self.captureOnCommitCallbacks(execute=True):
+            PartnerWorkOrder.objects.create(booking=booking, partner=partner)
+        second = revision()
+        self.assertNotEqual(first, second)
+        with self.captureOnCommitCallbacks(execute=True):
+            settlement.state = "received"
+            settlement.save(update_fields=["state"])
+            self.assertEqual(revision(), second)
+        self.assertNotEqual(revision(), second)
+
     def test_member_changes_are_not_returned_to_anonymous_clients(self):
         self.client.force_authenticate(self.member)
         before=self.client.get('/api/app/sync/').data['member_revision']

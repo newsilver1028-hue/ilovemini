@@ -1,5 +1,5 @@
 {% extends "admin/change_form.html" %}
-{% load static %}
+{% load static partner_format %}
 
 {% block extrastyle %}
 {{ block.super }}<link rel="stylesheet" href="{% static 'core/partner_admin.css' %}?v=20261026-workshop-3">
@@ -86,6 +86,18 @@
 
 {% block form_top %}
   {{ block.super }}
+  {% if app_prepaid %}
+    <p class="help">앱 선결제 상품은 현장 금액을 0원으로 두세요. 추가 작업은 고객이 별도로 승인한 금액만 입력하세요.</p>
+  {% endif %}
+  {% if app_estimate %}
+    <section class="module" style="padding:12px" aria-label="최신 앱 견적">
+      <strong>앱 견적 {{ app_estimate.revision }}차 · {{ app_estimate.total_krw|comma }}원 · {{ app_estimate.get_status_display }}</strong>
+      {% if can_send_revision %}<p>항목이나 금액이 바뀌면 아래에서 수정 견적을 보내고 고객이 승인한 뒤 완료하세요. 공유 링크를 따로 발급했다면 해당 응답도 확인합니다.</p>{% endif %}
+    </section>
+  {% endif %}
+  {% if has_change_permission or add %}
+    <p class="help">정비사나 작업대가 등록된 매장은 담당자를 배정한 뒤 완료하세요. 최종 정비 금액을 0원으로 두면 항목 합계가 적용됩니다.</p>
+  {% endif %}
   {% if show_intake_qr %}
     <details class="module aligned" style="padding:12px">
       <summary>방문 고객 차량 QR 연결 · 앱 예약이 없는 경우</summary>
@@ -143,4 +155,15 @@
       group.classList.add("order-grid");
     })();
   </script>
+{% endblock %}
+
+{% block submit_buttons_bottom %}
+  {{ block.super }}
+  {% if can_send_revision %}
+    <details class="module" style="padding:12px">
+      <summary style="cursor:pointer">고객 앱으로 {% if app_estimate %}수정 {% endif %}견적 보내기</summary>
+      <p>정비 항목을 저장하고 새 견적을 보냅니다. 이전 견적 링크는 만료되며 고객이 앱에서 새 견적을 승인해야 합니다.</p>
+      <button type="submit" class="button" name="_send_app_estimate" value="1">현재 항목 저장 후 앱으로 보내기</button>
+    </details>
+  {% endif %}
 {% endblock %}

@@ -864,6 +864,9 @@ class PartnerBookingAdmin(AdminCalendarMixin, admin.ModelAdmin):
             raise PermissionDenied("현재 예약 상태에서 선택할 수 없는 변경입니다.")
         super().save_model(request, obj, form, change)
         if change and obj.status != previous_status:
+            if obj.status == PartnerBooking.Status.COMPLETED:
+                from .prepaid_records import finish_prepaid
+                finish_prepaid(request, obj)
             def notify_customer():
                 try:
                     from .push import send_booking_status_notification

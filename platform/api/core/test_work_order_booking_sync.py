@@ -4,9 +4,10 @@ from django.test import TestCase
 from django.urls import reverse
 
 from . import test_workshop_audit as fixture
+from .test_settlement_booking_links import paid_booking
 from .models import (
     LedgerEntry, PartnerBooking, PartnerPackageSettlement, PartnerPart,
-    PartnerStockMovement, PartnerWorkOrder, PartnerWorkOrderLine,
+    PartnerStockMovement, PartnerWorkOrder, PartnerWorkOrderLine, ServiceEstimate,
 )
 
 
@@ -27,10 +28,7 @@ class WorkOrderBookingSyncTests(TestCase):
         }
 
     def prepaid(self, state="open"):
-        return PartnerPackageSettlement.objects.create(
-            partner=self.partner, booking=self.booking, reference="um-test",
-            labor=44000, filters=22000, state=state,
-        )
+        return paid_booking(self.booking, state)
 
     def complete(self, notifications):
         with patch("core.push.send_booking_status_notification") as notify:
@@ -52,12 +50,35 @@ class WorkOrderBookingSyncTests(TestCase):
                          ("completed", "completed", "due"))
         self.assertIsNotNone(prepaid.completed_at)
         self.assertEqual(LedgerEntry.objects.count(), 1)
+        self.assertEqual(LedgerEntry.objects.get().amount_krw, 165000)
+        self.assertEqual((self.order.paid_amount_krw, self.order.final_total_krw), (0, 0))
+        self.assertEqual(self.client.post(reverse("partner_admin:package-settlements"),
+                                         {"id": prepaid.pk, "action": "due"}).status_code, 409)
+        self.assertEqual(LedgerEntry.objects.count(), 1)
         self.assertFalse(self.order.payments.exists())
 
     def test_ordinary_booking_completion(self):
         self.assertEqual(self.complete(1).status_code, 302)
         self.assertEqual(self.booking.status, "completed")
         self.assertFalse(PartnerPackageSettlement.objects.exists())
+
+    def test_prepaid_only_charges_approved_extras_locally(self):
+        self.prepaid()
+        line = PartnerWorkOrderLine.objects.create(
+            work_order=self.order, kind="labor", description="추가 점검", quantity=1, unit_price_krw=20000)
+        self.data.update({"lines-TOTAL_FORMS": 1, "lines-INITIAL_FORMS": 1,
+                          "lines-0-id": line.pk, "lines-0-work_order": self.order.pk})
+        self.complete(0)
+        self.assertEqual(self.booking.status, "confirmed")
+        self.assertFalse(LedgerEntry.objects.exists())
+        ServiceEstimate.objects.create(
+            booking=self.booking, status="accepted", total_krw=20000,
+            items=[dict(title=line.description, kind="labor", quantity=1, unit_price_krw=20000, amount_krw=20000)])
+        self.assertEqual(self.complete(1).status_code, 302)
+        self.assertEqual(self.order.final_total_krw, 20000)
+        record = LedgerEntry.objects.get()
+        self.assertEqual(record.amount_krw, 185000)
+        self.assertEqual([item["amount_krw"] for item in record.line_items], [165000, 20000])
 
     def test_already_completed_booking_is_not_saved_or_notified_again(self):
         self.booking.status = "completed"

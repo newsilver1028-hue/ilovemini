@@ -53,7 +53,9 @@
       <strong>최종 {{ order.final_total_krw|comma }}원</strong><strong>수납 {{ order.paid_amount_krw|comma }}원</strong>
       <strong class="amount">미수 {{ balance|comma }}원</strong>
     </div>
-    {% if balance %}
+    {% if balance and today_close_id %}
+      <p class="warn">오늘 영업일은 이미 마감했습니다. 추가 수납이 필요하면 <a href="{% url 'partner_admin:core_partnerdailyclose_change' today_close_id %}">오늘 마감 다시 열기</a>에서 사유를 입력하세요.</p>
+    {% elif balance %}
       <p class="warn">실제 받은 금액만 입력하세요. 입금 장부에도 자동 등록됩니다. POS나 장부에 이미 기록한 금액은 중복 입력하지 마세요.</p>
       {% if previous %}<p class="warn">이 작업에 별도로 연결한 장부 입금 {{ previous|comma }}원이 있습니다. 기존 입금 내역부터 대조해 주세요.</p>{% endif %}
       <form class="tools" method="post">
@@ -108,6 +110,8 @@
         <div><strong>{{ row.entry.amount_krw|comma }}원 · {{ row.entry.get_payment_method_display }}</strong><small>등록 직후 잔액 {{ row.balance_after|comma }}원</small></div>
         {% if not order %}<a class="action" href="?order={{ row.entry.work_order_id }}">상세</a>{% else %}<strong>기록 #{{ row.pk }}</strong>{% endif %}
         {% if row.voided_at %}<div style="grid-column:1/-1">취소 · {{ row.voided_at|date:"Y.m.d H:i" }} · {{ row.voided_by|default:"담당자 미상" }} · {{ row.void_reason }}</div>
+        {% elif order and row.close_id %}
+          <a href="{% url 'partner_admin:core_partnerdailyclose_change' row.close_id %}">마감 완료 · 취소 전 입금일 다시 열기</a>
         {% elif order %}
           <details><summary>기록 취소</summary>
           <form method="post" class="tools">

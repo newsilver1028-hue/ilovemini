@@ -1049,11 +1049,12 @@ class PartnerBookingViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         memberships = PartnerStaff.objects.filter(user=self.request.user, is_active=True,
             can_manage_bookings=True, partner__is_active=True).values("partner_id")
+        from .models import ServiceEstimate
         bookings = PartnerBooking.objects.select_related("partner", "vehicle", "customer", "prepaid_settlement").filter(
             Q(customer=self.request.user) | Q(partner_id__in=memberships)
         ).annotate(complete_in_erp=Exists(
             _linked_work(OuterRef("pk"), OuterRef("partner_id"))
-        )).distinct()
+        ) | Exists(ServiceEstimate.objects.filter(booking_id=OuterRef("pk")).exclude(status="draft"))).distinct()
         # Only the app feed omits cancellations. Keep the history for the
         # admin sites and the original status checks on detail actions.
         if self.action == "list":
@@ -1132,15 +1133,25 @@ class PartnerBookingViewSet(viewsets.ModelViewSet):
                 return Response({"detail": problem}, status=status.HTTP_409_CONFLICT)
         # The order completion transaction handles stock, vehicle history and
         # the booking notification together. Older apps can still send this POST.
-        if outcome == PartnerBooking.Status.COMPLETED and _linked_work(booking.pk, booking.partner_id).exists():
-            return Response({"detail": "이미 접수한 정비입니다. 업체 관리자 작업지시에서 완료해 주세요."},
-                            status=status.HTTP_409_CONFLICT)
-        note = str(request.data.get("partner_note", "")).strip()
+        if outcome == PartnerBooking.Status.COMPLETED:
+            from django.core.exceptions import ValidationError
+            from .booking_schedule import check_linked_completion
+            try:
+                check_linked_completion(booking, outcome)
+            except ValidationError as exc:
+                return Response({"detail": exc.messages[0]}, status=status.HTTP_409_CONFLICT)
+        note = request.data.get("partner_note", "")
+        if not isinstance(note, str) or (outcome == PartnerBooking.Status.REJECTED and not note.strip()):
+            return Response({"detail": "고객에게 전달할 예약 사유를 입력해 주세요."}, status=status.HTTP_400_BAD_REQUEST)
+        note = note.strip()
         if len(note) > 500:
             return Response({"detail": "안내 메모는 500자 이내로 입력해 주세요."}, status=status.HTTP_400_BAD_REQUEST)
         booking.status = outcome
         booking.partner_note = note
         booking.save(update_fields=["status", "partner_note", "updated_at"])
+        if prepaid and outcome == PartnerBooking.Status.COMPLETED:
+            from .prepaid_records import finish_prepaid
+            finish_prepaid(request, booking)
         def notify_customer_status():
             try:
                 from .push import send_booking_status_notification

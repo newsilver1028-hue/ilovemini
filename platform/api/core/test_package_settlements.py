@@ -12,8 +12,8 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from . import test_workshop_audit as fixture
-from .models import (OilOrder, OilPackage, PartnerBooking, PartnerPackageSettlement as Entry,
-                     PartnerPayment, PartnerDailyClose, PartnerStaff)
+from .models import (LedgerEntry, OilOrder, OilPackage, PartnerBooking, PartnerPackageSettlement as Entry,
+                     PartnerPayment, PartnerDailyClose, PartnerStaff, PartnerWorkOrder)
 from .oil_checkout import reconcile
 from .booking_schedule import is_slot_available
 
@@ -72,8 +72,22 @@ class PackageTests(TestCase):
         booking.refresh_from_db()
         self.assertEqual(booking.status,"completed")
         self.assertEqual(self.client.post(self.url,dict(action="received",id=row.pk)).status_code,400)
-        self.assertEqual(self.client.post(self.url,dict(action="received",id=row.pk,verified="on")).status_code,302)
-        self.assertEqual(self.client.get(self.url).context["due"],0)
+        for amount in ("", "65000", "66000"):
+            self.assertEqual(self.client.post(self.url,dict(action="received",id=row.pk,
+                verified="on", received_amount=amount)).status_code,409)
+        self.assertEqual(self.client.get(self.url).context["due"],66000)
+        self.assertNotContains(self.client.get(self.url), 'value="received"')
+        self.assertContains(self.client.get(self.url), "차계부 발급 완료")
+        self.assertEqual(self.client.post(self.url, dict(action="due", id=row.pk)).status_code, 409)
+        work = PartnerWorkOrder.objects.get(booking=booking)
+        self.assertEqual((work.final_total_krw, work.paid_amount_krw), (0, 0))
+        record = LedgerEntry.objects.get()
+        self.assertEqual((record.amount_krw, record.verified_by), (165000, self.worker))
+        self.assertEqual(record.line_items, [{"name": "오일 교환 · 앱 선결제", "amount_krw": 165000}])
+        self.assertEqual(work.verified_entry, record)
+        customer_entry = self.api.get("/api/ledger/").json()[0]
+        self.assertTrue(customer_entry["integrity_valid"])
+        self.assertEqual(customer_entry["amount_krw"], 165000)
         self.assertFalse(PartnerPayment.objects.exists())
         self.assertFalse(PartnerDailyClose.objects.exists())
         other = Entry.objects.create(partner=self.other,reference="HIDDEN",labor=1)
@@ -81,6 +95,47 @@ class PackageTests(TestCase):
         self.assertEqual(self.client.post(self.url,dict(action="due",id=other.pk)).status_code,404)
         PartnerStaff.objects.filter(user=self.worker).update(can_manage_bookings=False)
         self.assertIn(self.client.get(self.url).status_code,[403,302])
+
+    def test_app_completion_returns_due_and_creates_one_record(self):
+        self.prepare()
+        reconcile(self.ref, self.payment)
+        booking = PartnerBooking.objects.get()
+        self.api.force_authenticate(self.worker)
+        url = f"/api/bookings/{booking.pk}/respond/"
+        result = self.api.post(url, {"status": "completed"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["prepaid"]["state_code"], "due")
+        self.assertEqual(self.api.post(url, {"status": "completed"}).status_code, 409)
+        self.assertEqual(LedgerEntry.objects.get().amount_krw, 165000)
+        self.assertEqual(PartnerWorkOrder.objects.count(), 1)
+
+    def test_booking_employee_queues_then_verifier_issues_once(self):
+        self.prepare()
+        reconcile(self.ref, self.payment)
+        PartnerStaff.objects.filter(user=self.worker).update(can_verify_records=False)
+        self.assertEqual(self.client.post(self.url, dict(action="due", id=Entry.objects.get().pk)).status_code, 302)
+        self.assertFalse(LedgerEntry.objects.exists())
+        self.assertContains(self.client.get(self.url), "정비기록 인증 대기")
+        url = reverse("partner_admin:workorder-verifications")
+        payload = {"order": PartnerWorkOrder.objects.get().pk, "confirm": "yes"}
+        self.assertEqual(self.client.post(url, payload).status_code, 403)
+        PartnerStaff.objects.filter(user=self.worker).update(can_manage_bookings=False, can_verify_records=True)
+        self.assertContains(self.client.get(url), "오일 교환 · 앱 선결제")
+        self.assertContains(self.client.get(url), "165,000원")
+        for _ in range(2):
+            self.assertEqual(self.client.post(url, payload).status_code, 302)
+        self.assertEqual(LedgerEntry.objects.get().amount_krw, 165000)
+
+    def test_wrong_customer_or_lost_order_cannot_create_a_prepaid_record(self):
+        self.prepare()
+        reconcile(self.ref, self.payment)
+        row = Entry.objects.get()
+        for change in (dict(customer=self.worker), dict(booking=None)):
+            OilOrder.objects.update(**change)
+            self.assertEqual(self.client.post(self.url, dict(action="due", id=row.pk)).status_code, 409)
+            self.assertEqual(PartnerBooking.objects.get().status, "confirmed")
+            self.assertEqual(Entry.objects.get().state, "open")
+            self.assertFalse(LedgerEntry.objects.exists())
 
     def test_webhook(self):
         self.prepare()

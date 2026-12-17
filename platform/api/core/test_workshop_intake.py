@@ -140,6 +140,10 @@ class IntakeTests(TestCase):
         self.assertEqual(self.app.post(url, {"status": "confirmed"}, format="json").status_code, 409)
         visit.refresh_from_db()
         self.assertEqual(visit.status, "requested")
+        for reason in ("", "   ", None, [], 0):
+            self.assertEqual(self.app.post(url, {"status": "rejected", "partner_note": reason}, format="json").status_code, 400)
+        visit.refresh_from_db()
+        self.assertEqual(visit.status, "requested")
         self.assertEqual(self.app.post(url, {"status": "rejected", "partner_note": "휴무"}, format="json").status_code, 200)
 
     def test_verify_only_cannot_manage_or_import(self):

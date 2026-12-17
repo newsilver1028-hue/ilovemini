@@ -172,7 +172,17 @@ def check_linked_completion(booking, outcome):
         return
     from django.core.exceptions import ValidationError
     from .models import PartnerWorkOrder
+    from .prepaid_records import check_prepaid
     from .workshop_views import ACTIVE_WORK
     if PartnerWorkOrder.objects.filter(booking=booking, partner_id=booking.partner_id,
                                        status__in=ACTIVE_WORK).exists():
         raise ValidationError("이미 접수한 정비입니다. 업체 작업지시에서 완료해 주세요.")
+    if booking.estimates.exclude(status="draft").exists():
+        raise ValidationError("앱에 전달한 견적이 있습니다. 최신 견적을 확인하고 업체 작업지시에서 완료해 주세요.")
+    if check_prepaid(booking):
+        if PartnerWorkOrder.objects.filter(booking=booking).exists():
+            raise ValidationError("기존 작업지시 상태를 확인하세요. 선결제 작업을 중복 완료할 수 없습니다.")
+        from .models import PartnerWorkResource
+        if (not booking.assigned_resource_id and
+                PartnerWorkResource.objects.filter(partner_id=booking.partner_id, is_active=True).exists()):
+            raise ValidationError("업체 예약 화면에서 정비사 또는 작업대를 배정한 뒤 교환 완료해 주세요.")

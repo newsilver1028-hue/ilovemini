@@ -97,6 +97,10 @@ class WorkshopVerificationTests(TestCase):
     def test_conversion_respects_agreed_prices_and_deducts_stock_only_at_completion(self):
         estimate = self.send_estimate()
         self.assertEqual(estimate.total_krw, 33000)
+        api = APIClient()
+        api.force_authenticate(self.owner)
+        self.assertEqual(api.post(f"/api/service-estimates/{estimate.pk}/respond/",
+                                  {"decision": "accepted"}, format="json").status_code, 200)
         printed = self.client.get(reverse("partner_admin:partner-estimate-print", args=[estimate.pk]))
         self.assertContains(printed, "단가 5,000원")
         self.assertContains(printed, "3개")
@@ -154,6 +158,8 @@ class WorkshopVerificationTests(TestCase):
 
     def test_inactive_parts_prevent_conversion_and_stock_shortage_prevents_completion(self):
         estimate = self.send_estimate()
+        estimate.status = "accepted"
+        estimate.save(update_fields=["status"])
         self.part.is_active = False
         self.part.save()
         self.convert(estimate)

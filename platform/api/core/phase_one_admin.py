@@ -179,7 +179,10 @@ class EstimateAdmin(PhaseOneAdmin):
             estimate.refresh_from_db()
             order = PartnerWorkOrder.objects.filter(booking=booking, partner=booking.partner).first()
             if order is None:
-                if booking.status not in (PartnerBooking.Status.REQUESTED, PartnerBooking.Status.CONFIRMED) or estimate.status in ("declined", "superseded"):
+                if booking.estimates.exclude(status="draft").filter(revision__gt=estimate.revision).exists():
+                    self.message_user(request, "최신 앱 견적을 선택해 주세요.", messages.WARNING)
+                    return
+                if booking.status not in (PartnerBooking.Status.REQUESTED, PartnerBooking.Status.CONFIRMED) or estimate.status not in ("sent", "accepted"):
                     self.message_user(request, "진행 가능한 예약의 유효한 견적만 전환할 수 있습니다.", messages.WARNING)
                     return
                 try:
@@ -199,7 +202,7 @@ class EstimateAdmin(PhaseOneAdmin):
                     odometer_km=vehicle.current_odometer_km if vehicle else None,
                     customer_concern=booking.customer_note,
                     assigned_resource=booking.assigned_resource,
-                    items=estimate.items, quoted_total_krw=estimate.total_krw,
+                    items=estimate.items, quoted_total_krw=estimate.total_krw, app_estimate=estimate,
                     created_by=request.user,
                 )
                 PartnerWorkOrderLine.objects.bulk_create([

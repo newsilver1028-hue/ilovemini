@@ -5,7 +5,20 @@ from django.test import TestCase
 from django.urls import reverse
 
 from . import test_workshop_audit as fixture
-from .models import PartnerBooking, PartnerPackageSettlement as Entry, PartnerStaff
+from .models import OilOrder, OilPackage, PartnerBooking, PartnerPackageSettlement as Entry, PartnerStaff
+
+
+def paid_booking(booking, state="open"):
+    package = OilPackage.objects.create(partner=booking.partner, name="오일 교환", price=165000,
+                                         labor=44000, filters=22000)
+    order = OilOrder.objects.create(
+        partner=booking.partner, package=package, booking=booking, name=package.name, status="paid",
+        customer=booking.customer, vehicle=booking.vehicle, reference="um-test", price=package.price,
+        labor=package.labor, filters=package.filters, scheduled_at=booking.scheduled_at,
+        duration_minutes=booking.duration_minutes, expires=booking.scheduled_at,
+    )
+    return Entry.objects.create(partner=booking.partner, booking=booking, reference=order.reference,
+                                labor=order.labor, filters=order.filters, state=state)
 
 
 class SettlementBookingLinkTests(TestCase):
@@ -40,17 +53,17 @@ class SettlementBookingLinkTests(TestCase):
                 self.assertEqual(row.state, state)
                 self.assertIsNone(row.updated_by_id)
 
-    def test_legacy_manual_rows_still_work(self):
+    def test_legacy_manual_rows_do_not_bypass_transfer_evidence(self):
         row = Entry.objects.create(partner=self.partner, reference="manual", labor=10000)
         other = Entry.objects.create(partner=self.partner, reference="manual-2", labor=10000)
         with patch("core.push.send_booking_status_notification") as send, self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(self.post_action(row, "due").status_code, 302)
-            self.assertEqual(self.post_action(row, "received").status_code, 302)
+            self.assertEqual(self.post_action(row, "received").status_code, 409)
             self.assertEqual(self.post_action(other, "void").status_code, 302)
         send.assert_not_called()
         row.refresh_from_db()
         other.refresh_from_db()
-        self.assertEqual((row.state, other.state), ("received", "void"))
+        self.assertEqual((row.state, other.state), ("due", "void"))
 
     def test_wrong_shop_is_not_visible_even_when_both_shops_are_managed(self):
         booking = self.booking()
@@ -83,14 +96,14 @@ class SettlementBookingLinkTests(TestCase):
 
     def test_exactly_one_notification_after_completion_commit(self):
         booking = self.booking()
-        row = Entry.objects.create(partner=self.partner, reference="um-test", booking=booking, labor=44000)
+        row = paid_booking(booking)
         with patch("core.push.send_booking_status_notification") as send:
             with self.captureOnCommitCallbacks(execute=True):
                 self.assertEqual(self.post_action(row, "due").status_code, 302)
                 send.assert_not_called()
             with self.captureOnCommitCallbacks(execute=True):
                 self.assertEqual(self.post_action(row, "due").status_code, 409)
-                self.assertEqual(self.post_action(row, "received").status_code, 302)
+                self.assertEqual(self.post_action(row, "received").status_code, 409)
             send.assert_called_once()
             notified = send.call_args.args[0]
             self.assertEqual((notified.pk, notified.status), (booking.pk, "completed"))

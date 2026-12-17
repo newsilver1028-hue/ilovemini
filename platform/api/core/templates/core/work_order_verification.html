@@ -21,12 +21,14 @@
   {% for job in page %}
     <section>
       <h2>#{{ job.pk }} · {{ job.partner }} · {{ job.plate_number|default:"차량번호 미등록" }}</h2>
-      <p>{{ job.completed_at|date:"Y-m-d H:i" }} 완료 · {{ job.vehicle_model }} · 정비 금액 {{ job.final_total_krw|comma }}원</p>
+      <p>{{ job.completed_at|date:"Y-m-d H:i" }} 완료 · {{ job.vehicle_model }}{% if not job.prepaid_warning %} · 정비 금액 {{ job.record_total|comma }}원{% endif %}</p>
+      {% if job.prepaid_warning %}<p class="errornote">{{ job.prepaid_warning }}</p>{% else %}
       <ul>
+        {% if job.prepaid_item %}<li>{{ job.prepaid_item.name }} · {{ job.prepaid_item.amount_krw|comma }}원</li>{% endif %}
         {% for line in job.lines.all %}
           <li>{{ line.description }} · {{ line.quantity|floatformat:"-2" }}{{ line.unit }} · {{ line.amount_krw|comma }}원</li>
         {% empty %}
-          {% for item in job.items %}<li>{{ item.title }} · {{ item.amount_krw|comma }}원</li>{% empty %}<li>세부 항목 미등록</li>{% endfor %}
+          {% for item in job.items %}<li>{{ item.title }} · {{ item.amount_krw|comma }}원</li>{% empty %}{% if not job.prepaid_item %}<li>세부 항목 미등록</li>{% endif %}{% endfor %}
         {% endfor %}
       </ul>
       <form method="post">
@@ -39,6 +41,7 @@
         <label><input type="checkbox" name="confirm" value="yes" required> 차량과 정비 내역을 확인했습니다.</label>
         <button type="submit" class="button">인증 정비기록 발급</button>
       </form>
+      {% endif %}
     </section>
   {% empty %}
     <p>인증 대기 중인 작업이 없습니다.</p>

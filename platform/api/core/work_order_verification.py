@@ -14,6 +14,7 @@ from django.views.decorators.http import require_http_methods
 from .integrity import ledger_record_hash
 from .models import LedgerEntry, PartnerBooking, PartnerWorkOrder, Vehicle, VehicleOwnership
 from .partner_admin import partner_admin_site, staff_partners
+from .prepaid_records import prepaid_item
 from .vehicle_identity import normalize_plate_number
 
 
@@ -120,13 +121,16 @@ def issue_record(request, order_id, *, code=""):
         order.vehicle_id = ownership.vehicle_id
         order.intake_ownership = ownership
     vehicle = _eligible_vehicle(order)
+    from .workshop_approval import validate_approval
+    lines = list(order.lines.all())
+    validate_approval(order, lines)
     description = f"작업지시 #{order.pk} 정비 완료"
     if LedgerEntry.objects.filter(
         vehicle=vehicle, partner_id=order.partner_id, source=LedgerEntry.Source.PARTNER,
         kind=LedgerEntry.Kind.SERVICE, description=description, corrects__isnull=True,
     ).exists():
         raise ValidationError("이미 해당 작업번호로 발급된 인증 정비기록이 있습니다.")
-    items = [{"name": line.description, "amount_krw": line.amount_krw} for line in order.lines.all()]
+    items = [{"name": line.description, "amount_krw": line.amount_krw} for line in lines]
     if not items:
         items = [
             {"name": item["title"], "amount_krw": item["amount_krw"]}
@@ -134,10 +138,24 @@ def issue_record(request, order_id, *, code=""):
             if isinstance(item, dict) and isinstance(item.get("title"), str)
             and type(item.get("amount_krw")) is int and item["amount_krw"] >= 0
         ]
+    total = order.final_total_krw
+    method = order.payment_method
+    if order.booking_id:
+        package = prepaid_item(order.booking)
+        if package:
+            # Workshop totals contain local extras only. The app ledger has
+            # one combined record and never includes the shop settlement.
+            if total and not items:
+                items.append({"name": "추가 정비", "amount_krw": total})
+            items.insert(0, package)
+            method = LedgerEntry.PaymentMethod.MIXED if total else LedgerEntry.PaymentMethod.CARD
+            total += package["amount_krw"]
+            if total > 2_147_483_647:
+                raise ValidationError("선결제와 추가 정비 금액 합계가 저장 가능한 범위를 넘었습니다.")
     entry = LedgerEntry.objects.create(
         vehicle=vehicle, kind=LedgerEntry.Kind.SERVICE, entry_date=timezone.localdate(order.completed_at),
-        odometer_km=order.odometer_km, amount_krw=order.final_total_krw,
-        gross_amount_krw=order.final_total_krw, payment_method=order.payment_method,
+        odometer_km=order.odometer_km, amount_krw=total,
+        gross_amount_krw=total, payment_method=method,
         description=description, line_items=items, source=LedgerEntry.Source.PARTNER,
         partner_id=order.partner_id, verified_by=request.user, verified_at=timezone.now(),
     )
@@ -174,7 +192,9 @@ def pending_records(request):
         else:
             messages.success(request, f"작업지시 #{order.pk} 인증 정비기록을 발급했습니다.")
         return redirect("partner_admin:workorder-verifications")
-    rows = rows.filter(verified_entry__isnull=True).select_related("partner").prefetch_related(
+    rows = rows.filter(verified_entry__isnull=True).select_related(
+        "partner", "booking__oil_order", "booking__prepaid_settlement",
+    ).prefetch_related(
         "lines").order_by("-completed_at", "-pk")
     query = request.GET.get("q", "").strip()[:48]
     if query:
@@ -183,7 +203,18 @@ def pending_records(request):
             matches |= Q(pk=int(query))
         rows = rows.filter(matches)
     request.current_app = partner_admin_site.name
+    page = Paginator(rows, 20).get_page(request.GET.get("page"))
+    for job in page:
+        job.record_total = job.final_total_krw
+        if job.booking_id:
+            try:
+                job.prepaid_item = prepaid_item(job.booking)
+            except ValidationError as exc:
+                job.prepaid_warning = exc.messages[0]
+            else:
+                if job.prepaid_item:
+                    job.record_total += job.prepaid_item["amount_krw"]
     return render(request, "core/work_order_verification.html", {
         **partner_admin_site.each_context(request), "title": "정비기록 인증 대기",
-        "page": Paginator(rows, 20).get_page(request.GET.get("page")), "query": query,
+        "page": page, "query": query,
     })
