@@ -16,6 +16,7 @@ from .doctor_cases import matching_cases
 from .management.commands.import_mini_doctor import load
 from .models import DoctorCase, DoctorComment, DoctorPost, DoctorTerm
 from .test_assistant import URL, ai_result
+from .test_mini_doctor import IMPORT_SETTINGS
 
 QUESTION = "F56 루프랙 고정 소음이 나요"
 CASE = dict(question=QUESTION, outcome="고정부 점검 후 조용해졌다는 사례입니다.",
@@ -27,7 +28,7 @@ ROW = dict(cafe_id=13071593, menu_id=81, article_id=9000000001,
            approved=True, rights_ref="direct:fixture", case=CASE)
 
 
-@override_settings(ALLOW_DOCTOR_TEST_IMPORT=True, MINI_DOCTOR_CASES_ENABLED=True)
+@override_settings(**IMPORT_SETTINGS, MINI_DOCTOR_CASES_ENABLED=True)
 class CaseFlowTests(TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
@@ -66,7 +67,7 @@ class CaseFlowTests(TestCase):
         data = json.loads(review.read_text(encoding="utf8"))
         self.assertNotIn("case", data)
         self.assertNotIn("5678", data["body"])
-        with self.assertRaises(CommandError):
+        with self.assertRaisesRegex(CommandError, "^1행 형식 또는 승인 상태 오류"):
             self.ingest(data)
         data.update(approved=True, rights_ref="direct:fixture", case=CASE)
         data["comments"][1]["evidence"] = "resolved"
@@ -97,10 +98,12 @@ class CaseFlowTests(TestCase):
         for changes in ({"allow_ai": "yes"}, {"source_comment_id": 1}, {"source_comment_id": 3},
                         {"source_comment_id": None}, {"question": "R56 루프랙 고정"},
                         {"outcome": "연락처 010-1234-5678"}, {"outcome": "브레이크가 밀려요"}):
-            with self.assertRaises(CommandError) as err:
-                self.ingest(ROW, dict(ROW, case=dict(CASE, **changes)))
-            self.assertNotIn("5678", str(err.exception))
-            self.assertFalse(DoctorCase.objects.exists())
+            with self.subTest(field=next(iter(changes))):
+                with self.assertRaisesRegex(CommandError, "^2행 형식 또는 승인 상태 오류") as err:
+                    self.ingest(ROW, dict(ROW, case=dict(CASE, **changes)))
+                self.assertNotIn("5678", str(err.exception))
+                for model in (DoctorPost, DoctorComment, DoctorTerm, DoctorCase):
+                    self.assertFalse(model.objects.exists())
 
     def test_server_requires_authorized_source_and_rejects_test_rows(self):
         for changes in ({"rights_ref": ""}, {"rights_ref": "search:123"}, {"synthetic": True}):

@@ -42,6 +42,8 @@ python manage.py test core.test_repair_knowledge core.test_repair_case_admin cor
 
 기존 `/api/mini-doctor/answer/`는 종료된 경로로 410을 반환합니다. 신규 상담은 회원용 `/api/v2/mini-assistant/turn/`에서 처리합니다. 위 테스트는 임시 DB와 모의 AI를 사용합니다.
 
+반입 규칙을 수정하면 SQLite와 별도 로컬 PostgreSQL에서 각각 `python manage.py test core.test_mini_doctor core.test_doctor_cases`를 실행합니다. 두 테스트 클래스는 해당 DB에 필요한 반입 권한만 임시로 켭니다. 테스트를 위해 운영 설정을 바꾸거나 예제 파일을 운영에 반입하지 마세요. PostgreSQL은 검증만 할 때도 신규 자료의 사용 허가 근거(`rights_ref`)를 확인하고 가상 자료를 거부합니다.
+
 ## 허용된 자료를 검토본으로 변환하기
 
 카페 게시판에 접속하지 않습니다. 글·댓글 작성자가 직접 제공해 사용을 허락한 자료 또는 네이버와 협의해 제공받은 자료만 허용 범위 안에서 사용합니다. [네이버 검색 API 약관](https://developers.naver.com/products/terms/)상 검색 결과는 AI 입력이나 학습용으로 쓸 수 없습니다. [콘텐츠 백업](https://help.naver.com/service/5640/contents/25472?lang=ko&osType=COMMONOS)은 신청자 본인의 카페 게시글만 포함하고 댓글은 제외합니다.
