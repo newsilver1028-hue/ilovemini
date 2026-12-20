@@ -1,3 +1,5 @@
+from copy import copy
+
 from django.contrib import admin
 from django.contrib import messages
 from django.contrib.admin import AdminSite
@@ -43,7 +45,9 @@ from .models import (
     PartnerTaxInvoice,
     PartnerWorkOrderLine,
 )
-from .workshop_views import ACTIVE_WORK, VisitFilter, payment_summary, today_visits
+from .workshop_views import VisitFilter, payment_summary
+from .partner_navigation import partner_menu
+from .partner_dashboard import dashboard_activity
 from .member_display import member_nickname
 from .quote_sharing import create_quote_share, estimate_quote_context, work_order_quote_context
 
@@ -61,6 +65,13 @@ def active_staff_for(request):
 def is_system_admin(request):
     user = request.user
     return bool(user.is_authenticated and user.is_active and user.is_staff and user.is_superuser)
+
+
+def booking_module_allowed(request):
+    """Only menu construction shares this check. Actions use a fresh query."""
+    if hasattr(request, "_partner_menu_booking"):
+        return request._partner_menu_booking
+    return is_system_admin(request) or active_staff_for(request).filter(can_manage_bookings=True).exists()
 
 
 def staff_partners(request, *, booking=False, records=False):
@@ -91,6 +102,11 @@ class PartnerAdminSite(AdminSite):
     def each_context(self, request):
         context = super().each_context(request)
         context["is_partner_admin"] = True
+        if context["has_permission"]:
+            context["partner_menu"] = partner_menu(request, context["available_apps"])
+            if is_system_admin(request):
+                # Template URL resolution otherwise uses the current partner AdminSite.
+                context["partner_review_url"] = reverse("admin:core_partneraccessrequest_changelist")
         context["partner_web_push_public_key"] = (
             getattr(settings, "WEB_PUSH_VAPID_PUBLIC_KEY", "") if self.has_permission(request) else ""
         )
@@ -107,7 +123,12 @@ class PartnerAdminSite(AdminSite):
         )
 
     def get_app_list(self, request, app_label=None):
-        app_list = super().get_app_list(request, app_label)
+        # Django asks every model for module, view, add and change permissions.
+        # Use the same booking answer for a single menu, never on the live request
+        # used to scope records, process a form or check a specific object.
+        menu_request = copy(request)
+        menu_request._partner_menu_booking = booking_module_allowed(request)
+        app_list = super().get_app_list(menu_request, app_label)
         names = {
             "PartnerBooking": "업체 예약",
             "PartnerServiceDuration": "정비 항목별 작업 시간",
@@ -220,14 +241,19 @@ class PartnerAdminSite(AdminSite):
         context = self.each_context(request)
         context.update(extra_context or {})
         context["title"] = self.index_title
-        context["app_list"] = self.get_app_list(request)
+        context["app_list"] = context["available_apps"]
 
         can_manage_work = is_system_admin(request) or active_staff_for(request).filter(can_manage_bookings=True).exists()
         can_verify_records = is_system_admin(request) or active_staff_for(request).filter(can_verify_records=True).exists()
         partner_ids = staff_partners(request, booking=True)
-        if can_manage_work:
-            from .workshop_intake import counts
-            context["counts"] = counts(partner_ids, is_system_admin(request))
+        today = timezone.localdate()
+        if not can_manage_work:
+            context["partner_dashboard"] = {
+                "can_manage_work": False, "can_verify_records": can_verify_records, "today": today,
+            }
+            return render(request, self.index_template, context)
+        from .workshop_intake import counts
+        context["counts"] = counts(partner_ids, is_system_admin(request))
         bookings = PartnerBooking.objects.filter(partner_id__in=partner_ids)
         orders = PartnerWorkOrder.objects.filter(partner_id__in=partner_ids).select_related("partner", "booking", "vehicle")
         partners_without_weekly_hours = Partner.objects.filter(
@@ -237,7 +263,6 @@ class PartnerAdminSite(AdminSite):
                 partner_id__in=partner_ids, is_closed=False
             ).values("partner_id")
         ).count()
-        today = timezone.localdate()
         from .models import PartnerPackageSettlement
         from .operations_metrics import valid_entries
         upcoming = valid_entries(PartnerPackageSettlement.objects.filter(partner_id__in=partner_ids,state="open"))
@@ -246,58 +271,16 @@ class PartnerAdminSite(AdminSite):
             "prepaid_expected": upcoming.aggregate(amount=Sum("labor")+Sum("filters"))["amount"] or 0,
             "can_manage_work": can_manage_work,
             "can_verify_records": can_verify_records,
-            "today_bookings": today_visits(bookings, today).count(),
+            **dashboard_activity(orders, bookings, today, context["counts"]["total"], request.GET.get("work")),
+            "multiple_shops": partner_ids.count() > 1,
             **payment_summary(orders),
-            "booking_requests": bookings.filter(status=PartnerBooking.Status.REQUESTED).count(),
+            "booking_requests": context["counts"]["total"],
             "partners_without_weekly_hours": partners_without_weekly_hours,
-            "active_orders": orders.filter(status__in=ACTIVE_WORK).count(),
-            "awaiting_approval": orders.filter(status=PartnerWorkOrder.Status.WAITING_APPROVAL).count(),
             "low_stock_parts": PartnerPart.objects.filter(partner_id__in=partner_ids, is_active=True, stock_quantity__lte=F("reorder_level")).count(),
             "month_income": PartnerFinancialEntry.objects.posted().filter(partner_id__in=partner_ids, kind=PartnerFinancialEntry.Kind.INCOME, occurred_at__year=today.year, occurred_at__month=today.month).aggregate(total=Sum("amount_krw"))["total"] or 0,
             "month_expense": PartnerFinancialEntry.objects.posted().filter(partner_id__in=partner_ids, kind=PartnerFinancialEntry.Kind.EXPENSE, occurred_at__year=today.year, occurred_at__month=today.month).aggregate(total=Sum("amount_krw"))["total"] or 0,
-            "recent_orders": orders.order_by("-updated_at", "-pk")[:8],
             "today": today,
         }
-        context["kakao_channel_settings_url"] = reverse("partner_admin:partner-kakao-channel-settings")
-        # Surface urgent work in one tenant-scoped queue so staff can act without
-        # searching across separate booking and repair lists.
-        now = timezone.now()
-        queue = []
-        queue_specs = (
-            (PartnerWorkOrder.Status.WAITING_APPROVAL, 0, "고객 승인 대기", "견적 확인·안내"),
-            (PartnerWorkOrder.Status.READY, 1, "출고 대기", "수납·차량 인도 확인"),
-            (PartnerWorkOrder.Status.WAITING_PARTS, 3, "부품 대기", "입고 일정 확인"),
-            (PartnerWorkOrder.Status.RECEIVED, 4, "접수 미처리", "점검 시작"),
-        )
-        for status, priority, title, instruction in queue_specs:
-            for row in orders.filter(status=status).order_by("updated_at", "pk")[:8]:
-                queue.append({
-                    "priority": priority, "sort_at": row.updated_at, "title": title,
-                    "instruction": instruction,
-                    "primary": " · ".join(value for value in (row.plate_number, row.vehicle_model) if value) or "차량 정보 미입력",
-                    "secondary": f"{row.contact_phone or '연락처 미등록'} · {timezone.localtime(row.updated_at):%m-%d %H:%M} 변경",
-                    "url": reverse("partner_admin:core_partnerworkorder_change", args=[row.pk]),
-                    "status": row.status,
-                })
-        stale_bookings = bookings.filter(
-            status=PartnerBooking.Status.REQUESTED,
-            requested_at__lt=now - timedelta(hours=24),
-        ).select_related("vehicle").order_by("requested_at")[:8]
-        for booking in stale_bookings:
-            queue.append({
-                "priority": 2, "sort_at": booking.requested_at,
-                "title": "예약 요청 24시간 초과",
-                "instruction": "고객에게 예약 가능 여부 회신",
-                "primary": " · ".join(value for value in (
-                    booking.vehicle.plate_number if booking.vehicle else "",
-                    booking.vehicle.model_name if booking.vehicle else booking.service_type,
-                ) if value) or "차량 정보 미입력",
-                "secondary": f"{booking.contact_phone or '연락처 미등록'} · {timezone.localtime(booking.requested_at):%m-%d %H:%M} 요청",
-                "url": reverse("partner_admin:core_partnerbooking_change", args=[booking.pk]),
-                "status": "booking",
-            })
-        queue.sort(key=lambda item: (item["priority"], item["sort_at"]))
-        context["partner_dashboard"]["action_queue"] = queue[:12]
         return render(request, self.index_template, context)
 
     def kakao_channel_settings(self, request):
@@ -1043,7 +1026,7 @@ class PartnerBookingAdmin(admin.ModelAdmin):
         return super().changelist_view(request, extra_context=extra_context)
 
     def has_module_permission(self, request):
-        return is_system_admin(request) or active_staff_for(request).filter(can_manage_bookings=True).exists()
+        return booking_module_allowed(request)
 
     def has_view_permission(self, request, obj=None):
         allowed = self.has_module_permission(request)
@@ -1124,7 +1107,7 @@ class PartnerScopedScheduleAdmin(admin.ModelAdmin):
         return super().get_queryset(request).filter(partner_id__in=staff_partners(request, booking=self.booking_scope))
 
     def has_module_permission(self, request):
-        return active_staff_for(request).filter(can_manage_bookings=True).exists() or is_system_admin(request)
+        return booking_module_allowed(request)
 
     def has_view_permission(self, request, obj=None):
         return self.has_module_permission(request) and (obj is None or obj.partner_id in staff_partners(request, booking=self.booking_scope))
@@ -1314,7 +1297,39 @@ class PartnerLedgerEntryAdmin(admin.ModelAdmin):
 
 from .models import ServiceEstimate, MaintenanceRecommendation
 from .phase_one_admin import EstimateAdmin, RecommendationAdmin
-partner_admin_site.register(ServiceEstimate, EstimateAdmin)
+
+
+class PartnerEstimateAdmin(EstimateAdmin):
+    """Keep the shared conversion and permission logic. Add workshop-only display columns."""
+
+    list_display = (
+        "id", "visit_summary", "revision", "estimate_total", "estimate_status",
+        "estimate_time", "print_document", "work_order_button",
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("booking__vehicle")
+
+    @admin.display(description="차량 · 연결 예약", ordering="booking")
+    def visit_summary(self, obj):
+        vehicle = obj.booking.vehicle
+        label = " · ".join(filter(None, [vehicle.plate_number, vehicle.model_name])) if vehicle else ""
+        return format_html("<strong>{}</strong><small>{}</small>", label or "차량 미등록", obj.booking)
+
+    @admin.display(description="견적 총액", ordering="total_krw")
+    def estimate_total(self, obj):
+        return f"{obj.total_krw:,}원"
+
+    @admin.display(description="상태", ordering="status")
+    def estimate_status(self, obj):
+        return obj.get_status_display()
+
+    @admin.display(description="작성 일시", ordering="created_at")
+    def estimate_time(self, obj):
+        return timezone.localtime(obj.created_at).strftime("%Y-%m-%d %H:%M")
+
+
+partner_admin_site.register(ServiceEstimate, PartnerEstimateAdmin)
 partner_admin_site.register(MaintenanceRecommendation, RecommendationAdmin)
 from .models import PartnerWorkOrder
 from .work_order_admin import PartnerWorkOrderAdmin

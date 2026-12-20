@@ -1,0 +1,30 @@
+{% load partner_format %}
+<section class="pd-card pd-summary" aria-labelledby="pd-summary-title">
+  <div class="pd-heading">
+    <h2 id="pd-summary-title">매장 운영</h2>
+    <a class="pd-text" href="{% url 'partner_admin:partner-operations-report' %}">월간 리포트</a>
+  </div>
+  <div class="pd-balances">
+    <a href="{{ partner_menu.orders.admin_url }}?flow=due">
+      <span>미수 작업 · 전체 기간</span><strong>{{ desk.receivable|comma }}원</strong><small>{{ desk.due_count }}건 · 취소 제외</small>
+    </a>
+    <a href="{% url 'partner_admin:core_partnerpart_changelist' %}?stock=low">
+      <span>재주문 확인</span><strong>{{ desk.low_stock_parts }}건</strong><small>기준 재고 이하 부품</small>
+    </a>
+    <a href="{% url 'partner_admin:core_partnerfinancialentry_changelist' %}?kind__exact=income&amp;occurred_at__year={{ desk.today|date:'Y' }}&amp;occurred_at__month={{ desk.today|date:'n' }}">
+      <span>이번 달 장부 입금</span><strong>{{ desk.month_income|comma }}원</strong><small>미수 회수 포함 · POS 제외</small>
+    </a>
+    <a href="{% url 'partner_admin:core_partnerfinancialentry_changelist' %}?kind__exact=expense&amp;occurred_at__year={{ desk.today|date:'Y' }}&amp;occurred_at__month={{ desk.today|date:'n' }}">
+      <span>이번 달 장부 경비</span><strong>{{ desk.month_expense|comma }}원</strong><small>직접 등록한 경비</small>
+    </a>
+  </div>
+  <div class="pd-related">
+    <a href="{{ partner_menu.orders.admin_url }}?flow=active"><span>진행 중 작업</span> {{ desk.active_orders }}건</a>
+    <a href="{{ partner_menu.orders.admin_url }}?status__exact=waiting_approval"><span>고객 승인 대기</span> {{ desk.awaiting_approval }}건</a>
+    <a href="{{ partner_menu.orders.admin_url }}?status__exact=waiting_parts">부품 대기</a>
+    {% if desk.excess_count %}<a href="{{ partner_menu.orders.admin_url }}?flow=excess">선수·초과 수납 {{ desk.excess_count }}건 · {{ desk.excess|comma }}원 확인</a>{% endif %}
+    <a href="{% url 'partner_admin:workshop-receivables' %}">미수 · 수납</a>
+    <a href="{% url 'partner_admin:core_partnerdailyclose_changelist' %}">일일 매출 마감</a>
+  </div>
+</section>
+{% include "core/desk/prepaid.html" %}

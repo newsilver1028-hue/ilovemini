@@ -1,0 +1,65 @@
+{% load static %}
+{% include "core/desk/symbols.html" %}
+<header class="pd-bar" id="pd-bar">
+  <div class="pd-brand">
+    <a class="pd-tool pd-menu-toggle" href="#pd-navigation" aria-label="전체 메뉴 열기">
+      {% include "core/desk/icon.html" with icon="menu" %}
+    </a>
+    <a class="pd-wordmark" href="{% url 'partner_admin:index' %}">
+      <img width="42" height="44" src="{% static 'core/partner-mark.png' %}" alt="">
+      <span><b>ILOVEMINI</b><small>업체 관리자</small></span>
+    </a>
+  </div>
+  {% if partner_menu.orders or partner_menu.records %}
+    <form class="pd-search" action="{% firstof partner_menu.orders.admin_url partner_menu.records.admin_url %}" method="get" role="search" aria-label="{% if partner_menu.orders %}작업 검색{% else %}정비기록 검색{% endif %}">
+      <button class="pd-tool" type="submit" aria-label="검색">{% include "core/desk/icon.html" with icon="search" %}</button>
+      <label class="visually-hidden" for="desk-query">{% if partner_menu.orders %}차량번호, 차종, 정비 항목, 고객명, 연락처, 정비사 또는 작업 번호{% else %}인증 정비기록 차량번호, 차종 또는 설명{% endif %}</label>
+      <input type="search" id="desk-query" name="q" placeholder="{% if partner_menu.orders %}차량번호, 차종, 정비 항목 검색{% else %}차량번호, 차종, 정비기록 검색{% endif %}" autocomplete="off" enterkeyhint="search">
+      <kbd aria-hidden="true">/</kbd>
+    </form>
+  {% endif %}
+  <div class="pd-tools">
+    {% if user.is_superuser and user.is_staff %}<span class="pd-access">전체 업체</span>{% endif %}
+    {% if partner_menu.bookings or partner_web_push_public_key %}
+      <details class="pd-popover">
+        <summary class="pd-tool" aria-label="알림 및 접수함" title="알림 및 접수함">
+          {% include "core/desk/icon.html" with icon="bell" %}
+          <span class="pd-ping" {% if not counts.total and not counts.applications %}hidden{% endif %}></span>
+        </summary>
+        <div class="pd-pop-content pd-alerts">
+          <strong>알림 및 접수함</strong>
+          {% if partner_menu.bookings %}
+            <a href="{% url 'partner_admin:intake' %}">예약 접수함 {% if counts %}<b data-pd-total>{{ counts.total }}</b>{% endif %}</a>
+            {% if counts %}<span class="pd-alert-hint" data-pd-delayed>1시간 이상 미응답 {{ counts.delayed }}건</span>{% endif %}
+            {% if user.is_superuser and user.is_staff %}
+              <a href="{% url 'partner_admin:intake' %}?unassigned=1">본사 확인 {% if counts %}<b data-pd-unattended>{{ counts.unattended }}</b>{% endif %}</a>
+              <a href="{{ partner_review_url }}?status__exact=pending">권한 신청 {% if counts %}<b data-pd-applications>{{ counts.applications }}</b>{% endif %}</a>
+            {% endif %}
+          {% endif %}
+          {% if partner_web_push_public_key %}
+            <div class="pd-push">
+              <button type="button" id="partner-push-toggle" class="pd-button">PC 예약 알림 켜기</button>
+              <span id="partner-push-status" role="status" aria-live="polite"></span>
+            </div>
+          {% endif %}
+        </div>
+      </details>
+    {% endif %}
+    <details class="pd-popover">
+      {% firstof user.get_short_name user.get_username as display_name %}
+      <summary class="pd-identity" aria-label="{{ display_name|truncatechars:14 }} 업체 계정 메뉴" title="업체 계정 메뉴">
+        <span class="pd-avatar" aria-hidden="true" data-initial="{{ display_name|first|upper }}"></span><b>{{ display_name|truncatechars:14 }}</b>
+      </summary>
+      <div class="pd-pop-content">
+        <strong>{{ display_name }}</strong>
+        <div class="pd-theme"><span>화면 모드</span>{% include "admin/color_theme_toggle.html" %}</div>
+        {% if user.has_usable_password %}<a href="{% url 'partner_admin:password_change' %}">비밀번호 변경</a>{% endif %}
+        <a href="{% url 'privacy_policy' %}" target="_blank" rel="noopener">개인정보 처리방침</a>
+        <a href="{% url 'terms_of_service' %}" target="_blank" rel="noopener">이용약관</a>
+        <form id="logout-form" method="post" action="{% url 'partner_admin:logout' %}">
+          {% csrf_token %}<button type="submit">로그아웃</button>
+        </form>
+      </div>
+    </details>
+  </div>
+</header>

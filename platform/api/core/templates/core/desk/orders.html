@@ -1,0 +1,48 @@
+{% load partner_format %}
+<section class="pd-card pd-orders" id="pd-orders" aria-labelledby="pd-orders-title">
+  <div class="pd-heading">
+    <h2 id="pd-orders-title">작업 현황</h2>
+    <nav class="pd-filters" aria-label="작업 상태 선택">
+      {% for value,label in desk.work_filters %}
+        <a href="{% if value %}?work={{ value }}{% else %}{% url 'partner_admin:index' %}{% endif %}#pd-orders"{% if value == desk.work_filter %} aria-current="true"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+  </div>
+  {% if desk.recent_orders %}
+    <table class="pd-worktable">
+      <caption class="visually-hidden">최근 변경된 작업 최대 8건</caption>
+      <thead><tr><th scope="col">차량번호</th><th scope="col">차종</th><th scope="col">정비 항목</th><th scope="col">담당</th><th scope="col">진행 상태</th><th scope="col">견적 금액</th><th scope="col"><span class="visually-hidden">견적서 출력</span></th></tr></thead>
+      <tbody>
+        {% for job in desk.recent_orders %}
+          <tr>
+            <th scope="row" class="pd-plate">
+              <a href="{{ job.desk_url }}">{{ job.desk_plate|default:"번호 미등록" }}<small>WO-{{ job.created_at|date:"ymd" }}-{{ job.pk|stringformat:"05d" }}</small></a>
+              {% if desk.multiple_shops %}<small>{{ job.partner }}</small>{% endif %}
+            </th>
+            <td class="pd-model">{{ job.desk_model|default:"차량 미입력" }}<small>{{ job.contact_phone|default:"연락처 미등록" }}</small></td>
+            <td class="pd-job">{{ job.desk_item|truncatechars:50 }}</td>
+            <td class="pd-owner"><span class="pd-owner-label">담당 </span>{{ job.technician_name|default:"미배정" }}</td>
+            <td class="pd-state"><span class="pd-badge pd-{{ job.status }}">{{ job.get_status_display }}</span><small>{{ job.updated_at|date:"m/d H:i" }}</small></td>
+            <td class="pd-price">{% if job.desk_has_quote %}{{ job.desk_amount|comma }}원{% else %}<span>미작성</span>{% endif %}</td>
+            <td class="pd-print"><a class="pd-tool" href="{% url 'partner_admin:partner-workorder-quote' job.pk %}" aria-label="{{ job.desk_plate }} 작업 {{ job.pk }} 견적서 출력" target="_blank" rel="noopener" title="견적서 출력">{% include "core/desk/icon.html" with icon="print" %}</a></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <div class="pd-empty">
+      {% include "core/desk/icon.html" with icon="tool" %}
+      {% if desk.work_filter %}
+        <strong>해당 상태의 작업이 없습니다.</strong>
+        <a class="pd-text" href="{% url 'partner_admin:index' %}#pd-orders">필터 해제</a>
+      {% else %}
+        <strong>아직 등록된 작업이 없습니다.</strong>
+        {% if partner_menu.orders.add_url %}<a class="pd-text" href="{{ partner_menu.orders.add_url }}">첫 정비 접수 등록</a>{% endif %}
+      {% endif %}
+    </div>
+  {% endif %}
+  <div class="pd-table-foot">
+    <span>최근 변경 순 · 최대 8건</span>
+    <a class="pd-text" href="{{ partner_menu.orders.admin_url }}{% if desk.work_filter %}?status__exact={{ desk.work_filter }}{% endif %}">작업 목록 보기</a>
+  </div>
+</section>

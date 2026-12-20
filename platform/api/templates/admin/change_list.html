@@ -141,6 +141,10 @@
       </div>
       {% block filters %}
         {% if cl.has_filters %}
+          {% if partner_menu and not is_popup %}
+            <details class="pd-list-filter">
+              <summary>상세 필터{% if cl.has_active_filters %}<span>적용 중</span>{% endif %}</summary>
+          {% endif %}
           <nav id="changelist-filter" aria-labelledby="changelist-filter-header">
             <h2 id="changelist-filter-header">{% translate 'Filter' %}</h2>
             {% if cl.is_facets_optional or cl.has_active_filters %}<div id="changelist-filter-extra-actions">
@@ -154,6 +158,7 @@
             </div>{% endif %}
             {% for spec in cl.filter_specs %}{% admin_list_filter cl spec %}{% endfor %}
           </nav>
+          {% if partner_menu and not is_popup %}</details>{% endif %}
         {% endif %}
       {% endblock %}
     </div>

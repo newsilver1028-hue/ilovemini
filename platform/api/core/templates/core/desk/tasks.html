@@ -1,0 +1,69 @@
+{% load partner_format %}
+<section class="pd-card pd-tasks" aria-labelledby="pd-tasks-label">
+  <div class="pd-heading">
+    <h2 id="pd-tasks-label">먼저 처리할 일 <span class="pd-count">{{ desk.total_tasks }}</span></h2>
+    {% if desk.action_queue|length > 3 %}
+      <button class="pd-text pd-toggle-tasks" type="button" aria-controls="pd-task-list" aria-expanded="false" hidden>더 보기</button>
+    {% else %}
+      <a class="pd-text" href="{% url 'partner_admin:workshop-board' %}">작업 현황판</a>
+    {% endif %}
+  </div>
+  <div id="pd-task-list">
+    {% for task in desk.action_queue %}
+      <article class="pd-task">
+        <span class="pd-badge pd-{{ task.status }}">{{ task.title }}</span>
+        {% if task.booking %}
+          {% with visit=task.booking %}
+            <div class="pd-subject">
+              <strong>{% if visit.scheduled_at|date:'Ymd' != desk.today|date:'Ymd' %}{{ visit.scheduled_at|date:"n/j" }} {% endif %}{{ visit.scheduled_at|date:"H:i" }} · {% firstof visit.vehicle.model_name visit.vehicle.plate_number "차량 정보 미입력" %}</strong>
+              <span>{% if visit.vehicle.plate_number and visit.vehicle.model_name %}{{ visit.vehicle.plate_number }} · {% endif %}{{ visit.service_type }} · {% if task.stale %}예약 요청 24시간 초과 · {% endif %}<time datetime="{{ visit.requested_at|date:'c' }}">{{ visit.requested_at|date:"m-d H:i" }} 요청</time></span>
+              {% if desk.multiple_shops or visit.contact_phone %}<small>{% if desk.multiple_shops %}{{ visit.partner }}{% if visit.contact_phone %} · {% endif %}{% endif %}{{ visit.contact_phone|default:"" }}</small>{% endif %}
+            </div>
+            <a class="pd-button" href="{{ task.url }}" aria-label="{{ task.action }} {{ visit.scheduled_at|date:'n월 j일 H:i' }} {{ visit.vehicle.plate_number }}">{{ task.action }}</a>
+          {% endwith %}
+        {% else %}
+          {% with job=task.order %}
+            <div class="pd-subject">
+              <strong>{% firstof job.desk_plate job.desk_model "차량 정보 미입력" %}{% if job.desk_plate and job.desk_model %} · {{ job.desk_model }}{% endif %}</strong>
+              <span>{{ job.desk_item|truncatechars:36 }} · {% if job.desk_has_quote %}{{ job.desk_amount|comma }}원{% else %}{{ task.hint }}{% endif %} · <time datetime="{{ job.updated_at|date:'c' }}">{{ job.updated_at|date:"m-d H:i" }} 변경</time></span>
+              {% if desk.multiple_shops or job.contact_phone %}<small>{% if desk.multiple_shops %}{{ job.partner }}{% if job.contact_phone %} · {% endif %}{% endif %}{{ job.contact_phone|default:"" }}</small>{% endif %}
+            </div>
+            <a class="pd-button" href="{{ job.desk_url }}" aria-label="{{ task.action }} {{ job.desk_plate }} 작업 {{ job.pk }}">{{ task.action }}</a>
+          {% endwith %}
+        {% endif %}
+      </article>
+    {% empty %}
+      <div class="pd-empty">
+        {% include "core/desk/icon.html" with icon="inbox" %}
+        <strong>지금 처리할 일이 없습니다.</strong>
+        <span>새 예약이나 승인·출고 대기 작업이 생기면 여기에 표시됩니다.</span>
+      </div>
+    {% endfor %}
+    {% if desk.total_tasks > desk.action_queue|length %}
+      <p class="pd-more-tasks">상태별로 오래 기다린 순서대로 최대 12건을 표시합니다. <a href="{% url 'partner_admin:intake' %}">예약 접수함</a> · <a href="{{ partner_menu.orders.admin_url }}?flow=active">진행 중 작업</a></p>
+    {% endif %}
+  </div>
+</section>
+<section class="pd-card pd-times" aria-labelledby="pd-times-label">
+  <div class="pd-heading">
+    <h2 id="pd-times-label">오늘 예약</h2>
+    <a class="pd-text" href="{{ partner_menu.bookings.admin_url }}?visit=today#changelist">{% include "core/desk/icon.html" with icon="calendar" %}일정 보기</a>
+  </div>
+  {% for visit in desk.today_visits %}
+    <a class="pd-visit pd-visit-{{ visit.status }}" href="{% url 'partner_admin:core_partnerbooking_change' visit.pk %}">
+      <time datetime="{{ visit.scheduled_at|date:'c' }}">{{ visit.scheduled_at|date:"H:i" }}</time>
+      <span class="pd-dot" aria-hidden="true"></span>
+      <span class="pd-visit-info"><b>{% firstof visit.vehicle.model_name visit.vehicle.plate_number "차량 미등록" %}</b>
+        {% if desk.multiple_shops or visit.contact_phone %}<small>{% if desk.multiple_shops %}{{ visit.partner }}{% if visit.contact_phone %} · {% endif %}{% endif %}{{ visit.contact_phone|default:"" }}</small>{% endif %}
+      </span>
+      <span class="pd-visit-service">{{ visit.service_type }}{% if visit.status != 'confirmed' %}<small>{{ visit.get_status_display }}</small>{% else %}<span class="visually-hidden">예약 확정</span>{% endif %}</span>
+    </a>
+  {% empty %}
+    <div class="pd-empty">
+      {% include "core/desk/icon.html" with icon="calendar" %}
+      <strong>오늘 등록된 예약이 없습니다.</strong>
+      <a class="pd-text" href="{{ partner_menu.bookings.admin_url }}">예약 달력 보기</a>
+    </div>
+  {% endfor %}
+  {% if desk.today_bookings > 4 %}<a class="pd-text pd-all-visits" href="{{ partner_menu.bookings.admin_url }}?visit=today#changelist">오늘 예약 {{ desk.today_bookings }}건 전체 보기</a>{% endif %}
+</section>

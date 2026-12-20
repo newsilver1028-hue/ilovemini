@@ -29,17 +29,26 @@
       <a href="?entry_date__year={{ partner_calendar_next|slice:':4' }}&amp;entry_date__month={{ partner_calendar_next|slice:'5:' }}" aria-label="다음 달">›</a>
     </nav>
   </div>
-  <div class="partner-calendar-grid" role="grid" aria-label="정비기록 미니 캘린더">
+  <div class="partner-calendar-grid" role="group" aria-label="정비기록 미니 캘린더">
     {% for weekday in partner_calendar_weekdays %}<div class="partner-weekday">{{ weekday }}</div>{% endfor %}
     {% for week in partner_calendar_weeks %}
       {% for cell in week %}
-        <article class="partner-day-cell{% if not cell.in_month %} is-outside{% endif %}{% if cell.is_today %} is-today{% endif %}{% if cell.events %} has-events{% endif %}" role="gridcell">
+        <article class="partner-day-cell{% if not cell.in_month %} is-outside{% endif %}{% if cell.is_today %} is-today{% endif %}{% if cell.events %} has-events{% endif %}">
           <time class="partner-day-number" datetime="{{ cell.date|date:'Y-m-d' }}">{{ cell.day }}<span>{{ cell.date|date:"n월 j일" }}</span></time>
           <div class="partner-day-events">
-            {% for event in cell.events|slice:":2" %}
-              <div class="partner-event"><strong>{{ event.plate }}</strong><span>{{ event.kind }} · {{ event.amount }}</span></div>
-            {% endfor %}
-            {% if cell.events|length > 2 %}<span class="partner-more-events">외 {{ cell.events|length|add:"-2" }}건</span>{% endif %}
+            {% include "core/desk/ledgerentry_events.html" with events=cell.events|slice:":2" only %}
+            {% if cell.events|length > 2 %}
+              <details class="pd-day-more">
+                <summary>
+                  <span class="visually-hidden">{{ cell.date|date:"n월 j일" }} 정비기록</span>
+                  <span class="pd-more-label">{{ cell.events|length|add:"-2" }}건 더 보기</span>
+                  <span class="pd-less-label">접기</span>
+                </summary>
+                <div class="partner-day-events">
+                  {% include "core/desk/ledgerentry_events.html" with events=cell.events|slice:"2:" only %}
+                </div>
+              </details>
+            {% endif %}
           </div>
         </article>
       {% endfor %}

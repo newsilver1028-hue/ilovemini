@@ -33,7 +33,7 @@ from .models import (
     PartnerDailyClose,
     PartnerServiceDuration,
 )
-from .partner_admin import active_staff_for, is_system_admin, partner_admin_site, staff_partners
+from .partner_admin import booking_module_allowed, partner_admin_site, staff_partners
 from .partner_accounting import closed_days, daily_collections, pos_totals
 from .workshop_assignment import lock_shop
 from .workshop_storage import MAX_STOCK, allocated_quantities
@@ -48,7 +48,7 @@ class PartnerScopedAdmin(admin.ModelAdmin):
         return staff_partners(request, booking=True)
 
     def has_module_permission(self, request):
-        return is_system_admin(request) or active_staff_for(request).filter(can_manage_bookings=True).exists()
+        return booking_module_allowed(request)
 
     def get_queryset(self, request):
         return super().get_queryset(request).filter(partner_id__in=self.allowed_partner_ids(request))

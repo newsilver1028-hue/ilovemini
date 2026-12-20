@@ -158,8 +158,8 @@ class PartnerWorkOrderAdmin(admin.ModelAdmin):
     )
     list_filter = (WorkflowFilter, "status", "created_at")
     search_fields = ("customer_name", "contact_phone", "plate_number", "vehicle_model",
-                     "customer_concern", "technician_name", "assigned_resource__name")
-    search_help_text = "차량번호, 고객명, 연락처, 정비사, 작업대 또는 작업 번호로 검색"
+                     "customer_concern", "technician_name", "assigned_resource__name", "lines__description")
+    search_help_text = "차량번호, 차종, 정비 항목, 고객명, 연락처, 정비사, 작업대 또는 작업 번호로 검색"
     list_select_related = ("partner", "booking", "created_by", "assigned_resource")
     ordering = ("-created_at", "-pk")
     actions = None

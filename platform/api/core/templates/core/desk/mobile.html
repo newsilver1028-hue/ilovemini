@@ -1,0 +1,12 @@
+<dialog class="pd-drawer" aria-label="전체 메뉴"></dialog>
+<nav class="pd-bottom" aria-label="자주 쓰는 업무">
+  <a href="{% url 'partner_admin:index' %}"{% if partner_menu.home %} aria-current="page"{% endif %}>
+    {% include "core/desk/icon.html" with icon="grid" %}홈
+  </a>
+  {% for group in partner_menu.mobile %}
+    <a href="{{ group.url }}"{% if group.active %} aria-current="page"{% endif %}>
+      {% include "core/desk/icon.html" with icon=group.icon %}{{ group.mobile }}
+    </a>
+  {% endfor %}
+  <a class="pd-menu-toggle" href="#pd-navigation">{% include "core/desk/icon.html" with icon="menu" %}전체 메뉴</a>
+</nav>

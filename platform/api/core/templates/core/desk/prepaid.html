@@ -1,0 +1,50 @@
+{% load partner_format %}
+<section class="pd-card pd-prepaid">
+  <h2><a id="oil-total" href="{% url 'partner_admin:package-settlements' %}">선결제 정산 · 예정 {{ partner_dashboard.prepaid_expected|comma }}원</a></h2>
+  <div id="oil-links" class="pd-oil-links">
+    <a href="{% url 'partner_admin:package-settlements' %}?state=open">작업 대기</a>
+    <a href="{% url 'partner_admin:package-settlements' %}?state=due">입금 확인 대기</a>
+    <a href="{% url 'partner_admin:package-settlements' %}?state=review">정산 보류</a>
+  </div>
+  <aside class="pd-notice" id="oil-recent" hidden aria-live="polite" style="display:none;overflow-wrap:anywhere"></aside>
+  <script>
+  (()=>{
+    const panel=document.getElementById('oil-recent'),total=document.getElementById('oil-total');
+    const links=document.querySelectorAll('#oil-links a');
+    function stale(){
+      previous='';
+      panel.hidden=false;panel.style.display='block';
+      panel.textContent='선결제 현황 갱신 실패 · 정산 목록에서 확인해 주세요.';
+      total.textContent='선결제 정산 목록';
+      ['작업 대기','입금 확인 대기','정산 보류'].forEach((text,i)=>links[i].textContent=text);
+    }
+    let previous='',loading=false;
+    async function refresh(){
+      if(document.hidden||loading)return;
+      loading=true;
+      try{
+        const r=await fetch("{% url 'partner_admin:package-upcoming' %}",{cache:'no-store'});
+        if(!r.ok||r.redirected){stale();return}
+        const data=await r.json(),snapshot=JSON.stringify(data);
+        if(snapshot===previous)return;
+        previous=snapshot;
+        total.textContent='선결제 정산 · 예정 '+data.expected.toLocaleString('ko-KR')+'원';
+        links[0].textContent='작업 대기 전체 '+data.pending_count+'건';
+        links[1].textContent='입금 확인 대기 '+data.due_count+'건 · '+data.due.toLocaleString('ko-KR')+'원';
+        links[2].textContent='정산 보류 '+data.held+'건';
+        panel.replaceChildren('다가오는 선결제 예약 · 최대 5건');
+        panel.hidden=!data.recent.length;
+        panel.style.display=data.recent.length?'block':'none';
+        for(const row of data.recent){
+          const link=document.createElement('a');
+          link.href="{% url 'partner_admin:core_partnerbooking_change' 999999 %}".replace('/999999/', '/'+row.booking+'/');
+          link.textContent=['선결제 예약',row.shop,row.time,row.name,'정산 예정 '+row.total.toLocaleString('ko-KR')+'원'].join(' · ');
+          link.style.display='block';panel.append(link);
+        }
+      }catch{stale()}
+      finally{loading=false}
+    }
+    refresh();setInterval(refresh,30000);document.addEventListener('visibilitychange',refresh);
+  })()
+  </script>
+</section>

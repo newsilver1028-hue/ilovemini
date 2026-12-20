@@ -1,0 +1,35 @@
+<div class="pd-rail">
+  <nav class="pd-nav" id="pd-navigation" aria-label="업체 업무">
+    <div class="pd-nav-top">
+      <a href="{% url 'partner_admin:index' %}" class="pd-nav-home"{% if partner_menu.home %} aria-current="page"{% endif %}>
+        {% include "core/desk/icon.html" with icon="grid" %}오늘의 업무
+      </a>
+      <a class="pd-tool pd-nav-close" href="#pd-bar" aria-label="메뉴 닫기">{% include "core/desk/icon.html" with icon="close" %}</a>
+    </div>
+    <div class="pd-nav-find">
+      <label for="pd-menu-query" class="visually-hidden">전체 메뉴 검색</label>
+      <input id="pd-menu-query" type="search" autocomplete="off" placeholder="메뉴 찾기">
+      <span role="status" hidden>일치하는 메뉴가 없습니다.</span>
+    </div>
+    {% for group in partner_menu.groups %}
+      {% ifchanged group.section %}<div class="pd-nav-section{% if group.section == '설정' %} pd-nav-foot{% endif %}">{{ group.section }}</div>{% endifchanged %}
+      <div class="pd-nav-set{% if group.active %} is-active{% endif %}">
+        <div class="pd-nav-main">
+          <a href="{{ group.url }}">{% include "core/desk/icon.html" with icon=group.icon %}{{ group.title }}</a>
+          <button class="pd-tool pd-expand" type="button" aria-controls="pd-links-{{ forloop.counter }}" aria-expanded="{{ group.active|yesno:'true,false' }}" aria-label="{{ group.title }} 하위 메뉴">
+            {% include "core/desk/icon.html" with icon="expand" %}
+          </button>
+        </div>
+        <div class="pd-links" id="pd-links-{{ forloop.counter }}">
+          {% for link in group.links %}
+            <div class="pd-nav-option">
+              <a href="{{ link.url }}"{% if link.active %} aria-current="page"{% endif %}>{{ link.title }}</a>
+              {% if link.add %}<a class="pd-tool pd-add" href="{{ link.add }}" aria-label="{{ link.title }} 추가" title="{{ link.title }} 추가">{% include "core/desk/icon.html" with icon="plus" %}</a>{% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endfor %}
+    <a class="pd-nav-help" href="{% url 'partner_admin:index' %}#pd-help">{% include "core/desk/icon.html" with icon="help" %}이용 안내</a>
+  </nav>
+</div>

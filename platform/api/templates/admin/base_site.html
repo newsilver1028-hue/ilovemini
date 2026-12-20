@@ -5,3 +5,32 @@
 {% block branding %}<div class="mini-brand"><a href="{% url 'admin:index' %}"><span class="mini-mark">MINI</span><span>ILOVEMINI<small>{% if is_partner_admin %}업체 관리자{% else %}운영 관리자{% endif %}</small></span></a></div>{% endblock %}
 {% block nav-global %}<nav class="mini-admin-policy-links" aria-label="운영 정책 바로가기"><a href="{% url 'privacy_policy' %}" target="_blank" rel="noopener">개인정보 처리방침</a><a href="{% url 'terms_of_service' %}" target="_blank" rel="noopener">이용약관</a></nav>{% if is_partner_admin and partner_web_push_public_key %}<div class="partner-push-control"><button type="button" id="partner-push-toggle" class="partner-push-button">PC 예약 알림 켜기</button><span id="partner-push-status" role="status" aria-live="polite"></span></div>{% endif %}{% endblock %}
 {% block extrahead %}{{ block.super }}{% if is_partner_admin and partner_web_push_public_key %}<script>window.PARTNER_WEB_PUSH_CONFIG={publicKey:"{{ partner_web_push_public_key|escapejs }}",subscribeUrl:"{% url 'partner_web_push_subscribe' %}",unsubscribeUrl:"{% url 'partner_web_push_unsubscribe' %}",serviceWorkerUrl:"{% url 'partner_service_worker' %}"};</script><script src="{% static 'core/partner_push.js' %}?v=20261216-1" defer></script>{% endif %}{% endblock %}
+{% block responsive %}
+  {{ block.super }}
+  {% if partner_menu and not is_popup %}
+    <link rel="stylesheet" href="{% static 'core/partner_desk.css' %}?v=20261221-1">
+    {% if not partner_menu.home %}<link rel="stylesheet" href="{% static 'core/partner_workspace.css' %}?v=20261221-1">{% endif %}
+    <script src="{% static 'core/partner_desk.js' %}?v=20261221-1" defer></script>
+  {% endif %}
+{% endblock %}
+{% block bodyclass %}{{ block.super }}{% if partner_menu and not is_popup %} partner-desk{% endif %}{% endblock %}
+{% block header %}
+  {% if partner_menu %}{% include "core/desk/header.html" %}{% else %}{{ block.super }}{% endif %}
+{% endblock %}
+{% block nav-breadcrumbs %}{% if not partner_menu %}{{ block.super }}{% endif %}{% endblock %}
+{% block nav-sidebar %}
+  {% if partner_menu %}{% include "core/desk/navigation.html" %}{% else %}{{ block.super }}{% endif %}
+{% endblock %}
+{% block messages %}
+  {% if partner_menu and not is_popup and not partner_menu.home %}
+    <nav class="pd-crumbs" aria-label="현재 위치">
+      <a href="{% url 'partner_admin:index' %}">오늘의 업무</a>
+      {% if partner_menu.current %}
+        {% if request.path != partner_menu.current.url %}<a href="{{ partner_menu.current.url }}">{{ partner_menu.current.title }}</a>{% endif %}
+        <span aria-current="page">{% if request.path == partner_menu.current.url %}{{ partner_menu.current.title }}{% elif add %}추가{% elif change %}상세{% else %}{{ title }}{% endif %}</span>
+      {% else %}<span aria-current="page">{{ title }}</span>{% endif %}
+    </nav>
+  {% endif %}
+  {{ block.super }}
+{% endblock %}
+{% block footer %}{{ block.super }}{% if partner_menu and not is_popup %}{% include "core/desk/mobile.html" %}{% endif %}{% endblock %}

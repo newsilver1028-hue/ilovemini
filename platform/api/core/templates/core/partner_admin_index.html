@@ -1,207 +1,85 @@
 {% extends "admin/base_site.html" %}
-{% load i18n static partner_format %}
-
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/partner_admin.css' %}?v=20261216-flow">{% endblock %}
-
 {% block content_title %}{% endblock %}
 {% block content %}
-<main class="workshop-dashboard" aria-labelledby="workshop-title">
-  <header class="workshop-dashboard__header">
+{% with desk=partner_dashboard %}
+<div class="pd-home" aria-labelledby="workshop-title">
+  <header class="pd-intro">
     <div>
-      <p class="workshop-eyebrow">{{ partner_dashboard.today|date:"Y년 n월 j일 (D)" }}</p>
-      <h1 id="workshop-title">정비 운영</h1>
-
+      <time datetime="{{ desk.today|date:'Y-m-d' }}">{{ desk.today|date:"n월 j일 l" }}</time>
+      <h1 id="workshop-title">오늘의 업무</h1>
     </div>
-    {% if partner_dashboard.can_manage_work %}<div class="workshop-header-actions"><a id="oil-total" class="workshop-queue-open" href="{% url 'partner_admin:package-settlements' %}">선결제 정산 · 예정 {{ partner_dashboard.prepaid_expected|comma }}원</a><a class="workshop-queue-open" href="{{ kakao_channel_settings_url }}">카카오톡 채널 설정</a><a class="workshop-primary-action" href="{% url 'partner_admin:core_partnerworkorder_add' %}">＋ 정비 접수</a></div>{% endif %}
-  </header>
-  {% if partner_dashboard.can_manage_work %}
-  {% include "core/desk_alert.html" %}
-  {% include "core/workshop_nav.html" %}
-  <form class="desk-search" action="{% url 'partner_admin:core_partnerworkorder_changelist' %}" method="get" role="search">
-    <label class="visually-hidden" for="desk-query">차량번호, 고객명, 연락처, 정비사 또는 작업 번호</label>
-    <input type="search" id="desk-query" name="q" placeholder="차량번호 · 고객명 · 연락처 · 정비사 · 작업 번호" autocomplete="off">
-    <button type="submit">작업 검색</button>
-    <a href="{% url 'partner_admin:core_partnerbooking_changelist' %}">예약 달력</a>
-    <a href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?status__exact=waiting_parts">부품 대기</a>
-    <a href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?status__exact=ready">출고 대기</a>
-  </form>
-  {% if partner_dashboard.past_confirmed %}<aside class="workshop-schedule-warning"><a href="{% url 'partner_admin:core_partnerbooking_changelist' %}?attention=past">예약 시간이 지난 확정 건 {{ partner_dashboard.past_confirmed }}건 · 입고 여부 확인</a></aside>{% endif %}
-  <div id="oil-links" style="display:flex;flex-wrap:wrap;gap:16px;margin:12px 0">
-    <a href="{% url 'partner_admin:package-settlements' %}?state=open">작업 대기</a>
-    <a href="{% url 'partner_admin:package-settlements' %}?state=due">입금 확인 대기</a>
-    <a href="{% url 'partner_admin:package-settlements' %}?state=review">정산 보류</a>
-  </div>
-  <aside class="workshop-schedule-warning" id="oil-recent" hidden aria-live="polite" style="display:none;overflow-wrap:anywhere"></aside>
-  <script>
-  (()=>{
-    const panel=document.getElementById('oil-recent'),total=document.getElementById('oil-total');
-    const links=document.querySelectorAll('#oil-links a');
-    function stale(){
-      previous='';
-      panel.hidden=false;panel.style.display='block';
-      panel.textContent='선결제 현황 갱신 실패 · 정산 목록에서 확인해 주세요.';
-      total.textContent='선결제 정산 목록';
-      ['작업 대기','입금 확인 대기','정산 보류'].forEach((text,i)=>links[i].textContent=text);
-    }
-    let previous='',loading=false;
-    async function refresh(){
-      if(document.hidden||loading)return;
-      loading=true;
-      try{
-        const r=await fetch("{% url 'partner_admin:package-upcoming' %}",{cache:'no-store'});
-        if(!r.ok||r.redirected){stale();return}
-        const data=await r.json(),snapshot=JSON.stringify(data);
-        if(snapshot===previous)return;
-        previous=snapshot;
-        total.textContent='선결제 정산 · 예정 '+data.expected.toLocaleString('ko-KR')+'원';
-        links[0].textContent='작업 대기 전체 '+data.pending_count+'건';
-        links[1].textContent='입금 확인 대기 '+data.due_count+'건 · '+data.due.toLocaleString('ko-KR')+'원';
-        links[2].textContent='정산 보류 '+data.held+'건';
-        panel.replaceChildren('다가오는 선결제 예약 · 최대 5건');
-        panel.hidden=!data.recent.length;
-        panel.style.display=data.recent.length?'block':'none';
-        for(const row of data.recent){
-          const link=document.createElement('a');
-          link.href="{% url 'partner_admin:core_partnerbooking_change' 999999 %}".replace('/999999/', '/'+row.booking+'/');
-          link.textContent=['선결제 예약',row.shop,row.time,row.name,'정산 예정 '+row.total.toLocaleString('ko-KR')+'원'].join(' · ');
-          link.style.display='block';panel.append(link);
-        }
-      }catch{stale()}
-      finally{loading=false}
-    }
-    refresh();setInterval(refresh,30000);document.addEventListener('visibilitychange',refresh);
-  })()
-  </script>
-  {% endif %}
-
-  {% if partner_dashboard.can_manage_work and partner_dashboard.partners_without_weekly_hours %}
-  <aside class="workshop-schedule-warning" role="status">
-    <strong>주간 예약 운영시간 설정 필요 · {{ partner_dashboard.partners_without_weekly_hours }}개 업체</strong>
-    <p>운영시간이 등록되지 않은 업체는 앱에 선택 가능한 예약 시간이 표시되지 않습니다. 운영시간을 등록하면 작업 소요시간과 겹치는 예약을 계산할 수 있습니다. 일정 설정 전 접수된 요청은 업체가 직접 확인해 주세요.</p>
-    <a href="{% url 'partner_admin:core_partnerweeklyschedule_changelist' %}">주간 예약 운영시간 설정</a>
-  </aside>
-  {% endif %}
-
-  {% if partner_dashboard.can_manage_work %}
-  <section class="workshop-metrics" aria-label="오늘 운영 현황">
-    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerbooking_changelist' %}?visit=today">
-      <span>오늘 예약</span><strong>{{ partner_dashboard.today_bookings }}</strong><small>취소·거절 제외 · 시간순</small>
-    </a>
-    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerbooking_changelist' %}?status=requested">
-      <span>새 예약 요청</span><strong>{{ partner_dashboard.booking_requests }}</strong><small>확정 또는 응답</small>
-    </a>
-    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?flow=active">
-      <span>진행 중 작업</span><strong>{{ partner_dashboard.active_orders }}</strong><small>접수부터 출고 대기까지</small>
-    </a>
-    <a class="workshop-metric workshop-metric--attention" href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?status__exact=waiting_approval">
-      <span>고객 승인 대기</span><strong>{{ partner_dashboard.awaiting_approval }}</strong><small>견적 확인 필요</small>
-    </a>
-    <a class="workshop-metric{% if partner_dashboard.due_count %} workshop-metric--attention{% endif %}" href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?flow=due">
-      <span>미수 작업 · 전체 기간</span><strong>{{ partner_dashboard.receivable|comma }}원</strong><small>{{ partner_dashboard.due_count }}건 · 취소 제외</small>
-    </a>
-    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerpart_changelist' %}?stock=low">
-      <span>재주문 확인</span><strong>{{ partner_dashboard.low_stock_parts }}</strong><small>기준 재고 이하 부품</small>
-    </a>
-    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerfinancialentry_changelist' %}?kind__exact=income&amp;occurred_at__year={{ partner_dashboard.today|date:'Y' }}&amp;occurred_at__month={{ partner_dashboard.today|date:'n' }}">
-      <span>이번 달 장부 입금</span><strong>{{ partner_dashboard.month_income|comma }}원</strong><small>미수 회수 포함 · POS 제외</small>
-    </a>
-    <a class="workshop-metric" href="{% url 'partner_admin:core_partnerfinancialentry_changelist' %}?kind__exact=expense&amp;occurred_at__year={{ partner_dashboard.today|date:'Y' }}&amp;occurred_at__month={{ partner_dashboard.today|date:'n' }}">
-      <span>이번 달 장부 경비</span><strong>{{ partner_dashboard.month_expense|comma }}원</strong><small>직접 등록한 경비 기록</small>
-    </a>
-  </section>
-
-  {% if partner_dashboard.excess_count %}
-    <p class="desk-notice"><a href="{% url 'partner_admin:core_partnerworkorder_changelist' %}?flow=excess">선수·초과 수납 {{ partner_dashboard.excess_count }}건 · {{ partner_dashboard.excess|comma }}원 확인</a></p>
-  {% endif %}
-  <section class="workshop-panel workshop-action-queue" aria-labelledby="workshop-queue-title">
-    <div class="workshop-panel__heading">
-      <div><p class="workshop-eyebrow">NEXT ACTIONS</p><h2 id="workshop-queue-title">먼저 처리할 업무 <span class="workshop-queue-count">{{ partner_dashboard.action_queue|length }}</span></h2></div>
-      <span class="workshop-queue-note">승인·출고·예약 응답 순 · 최대 12건</span>
-    </div>
-    {% if partner_dashboard.action_queue %}
-      <ul class="workshop-queue-list">
-        {% for item in partner_dashboard.action_queue %}
-          <li class="workshop-queue-item workshop-queue-item--{{ item.status }}">
-            <span class="workshop-queue-marker" aria-hidden="true"></span>
-            <div class="workshop-queue-copy"><strong>{{ item.title }}</strong><span>{{ item.primary }}</span><small>{{ item.secondary }}</small></div>
-            <span class="workshop-queue-instruction">{{ item.instruction }}</span>
-            <a class="workshop-queue-open" href="{{ item.url }}" aria-label="{{ item.primary }} {{ item.title }} 열기">열기</a>
-          </li>
-        {% endfor %}
-      </ul>
-    {% else %}
-      <div class="workshop-queue-clear"><strong>급하게 처리할 업무가 없습니다.</strong><span>고객 승인, 출고, 오래된 예약 요청이 생기면 이곳에 표시됩니다.</span></div>
-    {% endif %}
-  </section>
-
-  <section class="workshop-panel" aria-labelledby="workshop-flow-title">
-    <div class="workshop-panel__heading">
-      <div><p class="workshop-eyebrow">WORKFLOW</p><h2 id="workshop-flow-title">차량 정비 흐름</h2></div>
-      <a href="{% url 'partner_admin:core_partnerworkorder_changelist' %}">작업 전체 보기</a>
-    </div>
-    <ol class="workshop-flow">
-      <li><span>01</span><strong>접수</strong><small>고객·차량·요청사항 등록</small></li>
-      <li><span>02</span><strong>점검 및 견적</strong><small>진단과 부품·공임 항목 작성</small></li>
-      <li><span>03</span><strong>고객 승인</strong><small>견적서 출력·금액 확인</small></li>
-      <li><span>04</span><strong>정비 및 수납</strong><small>작업 기록과 결제 내역 정리</small></li>
-      <li><span>05</span><strong>출고·이력</strong><small>완료 처리와 차계부 인증</small></li>
-    </ol>
-  </section>
-
-  <section class="workshop-panel" aria-labelledby="recent-work-title">
-    <div class="workshop-panel__heading">
-      <div><p class="workshop-eyebrow">RECENT WORK</p><h2 id="recent-work-title">최근 작업</h2></div>
-      <a href="{% url 'partner_admin:core_partnerworkorder_add' %}">새 접수 <span aria-hidden="true">＋</span></a>
-    </div>
-    {% if partner_dashboard.recent_orders %}
-      <div class="workshop-table-wrap">
-        <table class="workshop-table">
-          <thead><tr><th>작업 번호</th><th>차량</th><th>연락처</th><th>작업 상태</th><th>견적</th><th>최근 변경</th><th></th></tr></thead>
-          <tbody>
-          {% for order in partner_dashboard.recent_orders %}
-            <tr>
-              <td><a href="{% url 'partner_admin:core_partnerworkorder_change' order.pk %}">WO-{{ order.created_at|date:"ymd" }}-{{ order.pk|stringformat:"05d" }}</a></td>
-              <td><strong>{{ order.plate_number|default:"번호 미등록" }}</strong><small>{{ order.vehicle_model|default:"차량 미입력" }}</small></td>
-              <td>{{ order.contact_phone|default:"연락처 미등록" }}</td>
-              <td><span class="workshop-status workshop-status--{{ order.status }}">{{ order.get_status_display }}</span></td>
-              <td>{{ order.quoted_total_krw|comma }}원</td>
-              <td>{{ order.updated_at|date:"m월 d일 H:i" }}</td>
-              <td class="workshop-row-actions"><a href="{% url 'partner_admin:partner-workorder-quote' order.pk %}" target="_blank" rel="noopener">견적서 출력</a></td>
-            </tr>
-          {% endfor %}
-          </tbody>
-        </table>
+    {% if desk.can_manage_work %}
+      <div class="pd-actions">
+        {% if partner_menu.estimates.add_url %}<a class="pd-button pd-quote" href="{{ partner_menu.estimates.add_url }}">{% include "core/desk/icon.html" with icon="doc" %}견적 작성</a>{% endif %}
+        {% if partner_menu.orders.add_url %}<a class="pd-button pd-primary" href="{{ partner_menu.orders.add_url }}">{% include "core/desk/icon.html" with icon="plus" %}정비 접수</a>{% endif %}
       </div>
-    {% else %}
-      <div class="workshop-empty"><strong>아직 등록된 작업이 없습니다.</strong><p>정비 접수를 만들면 점검, 견적, 작업 상태를 이어서 관리할 수 있습니다.</p><a class="workshop-secondary-action" href="{% url 'partner_admin:core_partnerworkorder_add' %}">첫 정비 접수 등록</a></div>
     {% endif %}
-  </section>
+  </header>
+
+  {% if desk.can_manage_work %}
+    <section class="pd-card pd-metrics" aria-label="오늘의 업무 현황">
+      <a href="{{ partner_menu.bookings.admin_url }}?visit=today#changelist">
+        <span>오늘 예약</span>{% include "core/desk/icon.html" with icon="calendar" %}<strong>{{ desk.today_bookings }}<small>건</small></strong>
+      </a>
+      <a href="{{ partner_menu.bookings.admin_url }}?status=requested#changelist" class="pd-new{% if desk.booking_requests %} is-pending{% endif %}">
+        <span>새 요청</span>{% include "core/desk/icon.html" with icon="inbox" %}<strong><b data-pd-total>{{ desk.booking_requests }}</b><small>건</small></strong>
+      </a>
+      <a href="{{ partner_menu.orders.admin_url }}?status__exact=in_progress">
+        <span>작업 중</span>{% include "core/desk/icon.html" with icon="tool" %}<strong>{{ desk.in_progress }}<small>건</small></strong>
+      </a>
+      <a href="{{ partner_menu.orders.admin_url }}?status__exact=ready">
+        <span>출고 대기</span>{% include "core/desk/icon.html" with icon="car" %}<strong>{{ desk.ready }}<small>건</small></strong>
+      </a>
+    </section>
+    <div class="pd-refresh" data-counts-url="{% url 'partner_admin:intake-counts' %}" data-revision="{{ counts.revision }}" role="status" hidden>
+      <span></span><a href="{{ request.get_full_path }}">새로고침</a>
+    </div>
+    <div class="pd-split">{% include "core/desk/tasks.html" %}</div>
+    {% if desk.past_confirmed or desk.partners_without_weekly_hours or counts.delayed or counts.applications or counts.unattended and user.is_superuser %}
+      <aside class="pd-notice" aria-label="확인할 사항">
+        {% if counts.delayed %}<a href="{% url 'partner_admin:intake' %}">1시간 이상 미응답 {{ counts.delayed }}건</a>{% endif %}
+        {% if user.is_superuser and user.is_staff %}
+          {% if counts.unattended %}<a href="{% url 'partner_admin:intake' %}?unassigned=1">본사 확인 {{ counts.unattended }}건</a>{% endif %}
+          {% if counts.applications %}<a href="{{ counts.review_url }}?status__exact=pending">권한 신청 {{ counts.applications }}건</a>{% endif %}
+        {% endif %}
+        {% if desk.past_confirmed %}<a href="{{ partner_menu.bookings.admin_url }}?attention=past">예약 시간이 지난 확정 건 {{ desk.past_confirmed }}건 · 입고 여부 확인</a>{% endif %}
+        {% if desk.partners_without_weekly_hours %}
+          <a href="{% url 'partner_admin:core_partnerweeklyschedule_changelist' %}">주간 예약 운영시간 설정 필요 · {{ desk.partners_without_weekly_hours }}개 업체</a>
+          <span>운영시간을 등록하면 앱에 예약 가능한 시간이 표시됩니다.</span>
+        {% endif %}
+      </aside>
+    {% endif %}
+    {% include "core/desk/orders.html" %}
   {% endif %}
 
-  <section class="workshop-shortcuts" aria-label="정비 관리 메뉴">
-    {% if partner_dashboard.can_manage_work %}
-    <a href="{% url 'partner_admin:core_partnerbooking_changelist' %}"><span>예약</span><strong>예약 일정과 고객 요청 확인</strong></a>
-    <a href="{% url 'partner_admin:core_partnerweeklyschedule_changelist' %}"><span>예약 운영시간</span><strong>요일별 영업시간과 예약 간격 설정</strong></a>
-    <a href="{% url 'partner_admin:core_partnerworkorder_changelist' %}"><span>작업지시</span><strong>입고 차량의 정비 과정 관리</strong></a>
-    <a href="{% url 'partner_admin:core_partnerworkresource_changelist' %}"><span>정비사·작업대</span><strong>예약·작업 자원 등록과 배정</strong></a>
-    <a href="{% url 'partner_admin:core_partnerservicepreset_changelist' %}"><span>표준 정비 항목</span><strong>공임·부품·기본 작업시간 템플릿</strong></a>
-    <a href="{% url 'partner_admin:core_partnercustomer_changelist' %}"><span>고객 대장</span><strong>고객 연락처와 거래 정보를 관리</strong></a>
-    <a href="{% url 'partner_admin:core_partnervehicle_changelist' %}"><span>차량 대장</span><strong>차량번호·차종·주행거리 이력 관리</strong></a>
-    <a href="{% url 'partner_admin:core_serviceestimate_changelist' %}"><span>견적</span><strong>견적 확인 및 출력</strong></a>
+  {% if desk.can_verify_records %}
+    <section class="pd-card pd-records" aria-labelledby="pd-records-title">
+      <h2 id="pd-records-title">{% include "core/desk/icon.html" with icon="book" %}정비기록</h2>
+      <a class="pd-button{% if not desk.can_manage_work %} pd-primary{% endif %}" href="{% url 'partner_admin:workorder-verifications' %}">정비기록 인증 대기</a>
+      <a class="pd-button" href="{{ partner_menu.records.admin_url }}">인증 정비기록</a>
+      <a class="pd-button" href="{% url 'partner_admin:core_maintenancerecommendation_changelist' %}">다음 교체 권장</a>
+    </section>
+  {% endif %}
+  {% if desk.can_manage_work %}{% include "core/desk/operations.html" %}{% endif %}
+  <details class="pd-card pd-help" id="pd-help"{% if not desk.can_manage_work %} open{% endif %}>
+    <summary>이용 안내</summary>
+    {% if desk.can_manage_work %}
+      <ol>
+        <li><strong>예약 확인과 접수</strong> 예약 접수함에서 일정을 확정하고, 방문 시 예약 목록에서 정비 접수를 시작하세요.</li>
+        <li><strong>점검 및 견적</strong> 점검 내용을 기록하고 부품과 공임을 입력하세요. 견적 관리에서 작성한 견적을 작업지시로 전환할 수 있습니다.</li>
+        <li><strong>고객 승인과 정비</strong> 작업 전 고객의 승인 내역을 확인하고, 정비 후 작업 내용과 수납 금액을 정리하세요.</li>
+        <li><strong>출고와 이력</strong> 완료 처리 후 인증 담당자가 차량과 항목을 대조한 뒤 정비기록을 발급합니다.</li>
+      </ol>
+      <div class="pd-related">
+        <a href="{% url 'partner_admin:setup' %}">매장 시작 설정 · 자료 이관</a>
+        <a href="{% url 'partner_admin:partner-kakao-channel-settings' %}">카카오톡 채널 설정</a>
+        <a href="{% url 'partner_admin:partner-workshop-export' %}">운영자료 내보내기</a>
+      </div>
+    {% elif not desk.can_verify_records %}
+      <p>현재 계정에 배정된 업무가 없습니다. 운영자에게 담당 업무를 확인해 주세요.</p>
     {% endif %}
-    {% if partner_dashboard.can_verify_records %}
-    <a href="{% url 'partner_admin:workorder-verifications' %}"><span>정비기록 인증 대기</span><strong>완료 작업 확인 · 현장 QR 연결</strong></a>
-    <a href="{% url 'partner_admin:core_ledgerentry_changelist' %}"><span>정비 이력</span><strong>인증 기록과 증빙 확인</strong></a>{% endif %}
-    {% if partner_dashboard.can_manage_work %}
-    <a href="{% url 'partner_admin:core_partnerpart_changelist' %}"><span>부품·재고</span><strong>부품 단가, 현재고, 재주문 기준</strong></a>
-    <a href="{% url 'partner_admin:core_partnersupplier_changelist' %}"><span>거래처</span><strong>부품 공급처와 담당자 관리</strong></a>
-    <a href="{% url 'partner_admin:core_partnerpurchaseline_changelist' %}"><span>매입</span><strong>부품 매입 등록과 재고 입고 반영</strong></a>
-    <a href="{% url 'partner_admin:core_partnerstockmovement_changelist' %}"><span>재고 조정</span><strong>입고·출고 이력과 재고 보정</strong></a>
-    <a href="{% url 'partner_admin:core_partnerfinancialentry_changelist' %}"><span>입금·경비</span><strong>현금 흐름과 지출 기록</strong></a>
-    <a href="{% url 'partner_admin:core_partnerdailyclose_changelist' %}"><span>일일 매출 마감</span><strong>POS 수신액과 실제 정산액 대조</strong></a>
-    <a href="{% url 'partner_admin:partner-operations-report' %}"><span>월간 리포트</span><strong>매출 장부, 미수금, 재고 평가 확인</strong></a>
-    <a href="{% url 'partner_admin:partner-workshop-export' %}"><span>운영자료 내보내기</span><strong>고객·차량·예약·일정·재고·결제 자료 엑셀 저장</strong></a>
-    {% endif %}
-  </section>
-</main>
+    {% if desk.can_verify_records %}<p>정비기록 인증 대기에서 완료된 작업의 차량과 내역을 확인하세요. 이미 발급한 기록과 증빙은 인증 정비기록에서 조회할 수 있습니다.</p>{% endif %}
+  </details>
+</div>
+{% endwith %}
 {% endblock %}

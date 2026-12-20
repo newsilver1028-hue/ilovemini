@@ -1,0 +1,523 @@
+/* Authenticated partner desk only. Login, staff admin, popups and documents stay native. */
+body.partner-desk {
+  --pd-ink: #191d26;
+  --pd-muted: #5c6678;
+  --pd-mid: #444e60;
+  --pd-accent: #bf1631;
+  --pd-line: #e1e5eb;
+  --pd-border: #d4dbe5;
+  --pd-surface: #f4f5f7;
+  --pd-panel: #fff;
+  --pd-hover: #edf0f5;
+  --pd-selected: #20232b;
+  --pd-pad: clamp(20px, 2.6vw, 44px);
+  --pd-side: 209px;
+  --pd-bar: 72px;
+  --pd-gap: 18px;
+  --pd-card-pad: 21px;
+  --body-fg: var(--pd-ink);
+  --body-bg: var(--pd-panel);
+  --body-quiet-color: var(--pd-muted);
+  --body-loud-color: var(--pd-ink);
+  --border-color: var(--pd-line);
+  --hairline-color: var(--pd-line);
+  --darkened-bg: var(--pd-surface);
+  --link-fg: var(--pd-accent);
+  --mini-panel: var(--pd-panel);
+  --mini-shadow: 0 2px 4px #242e4403;
+  --button-bg: #b51832;
+  --default-button-bg: #b51832;
+  font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--pd-ink);
+}
+html[data-theme="dark"] body.partner-desk {
+  --pd-ink: #f0f2f6;
+  --pd-muted: #b3bdcf;
+  --pd-mid: #d2d9e6;
+  --pd-accent: #ff889c;
+  --pd-line: #373e49;
+  --pd-border: #545e6e;
+  --pd-surface: #14171c;
+  --pd-panel: #1f232b;
+  --pd-hover: #323a48;
+  --pd-selected: #414c5e;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-theme="auto"] body.partner-desk {
+    --pd-ink: #f0f2f6;
+    --pd-muted: #b3bdcf;
+    --pd-mid: #d2d9e6;
+    --pd-accent: #ff889c;
+    --pd-line: #373e49;
+    --pd-border: #545e6e;
+    --pd-surface: #14171c;
+    --pd-panel: #1f232b;
+    --pd-hover: #323a48;
+    --pd-selected: #414c5e;
+  }
+}
+html body.partner-desk #container, html body.partner-desk #main, html body.partner-desk #content {
+  background: var(--pd-surface) !important;
+  min-width: 0;
+}
+body.partner-desk #container {height: auto; min-height: 100vh}
+body.partner-desk #main {display: grid; grid-template-columns: var(--pd-side) minmax(0,1fr); align-items: start}
+body.partner-desk #content-start {width: 100%; min-width: 0; margin: 0; padding: 0; box-sizing: border-box}
+body.partner-desk #content {display: flow-root; width: 100%; max-width: 1550px; margin: 0 auto; padding: 26px var(--pd-pad) 36px}
+body.partner-desk #content > br.clear {display: none}
+body.partner-desk #footer {padding: 0; margin: 0; background: none}
+.partner-desk :is(a,button,input,select,summary,textarea,[tabindex]):focus-visible {outline: 3px solid #507ed7; outline-offset: 2px}
+.partner-desk :is(a,button,input,select,textarea,summary,[id]) {scroll-margin-block: 14px}
+.partner-desk .skip-to-content-link:focus {z-index: 500}
+.pd-symbols {position: absolute; pointer-events: none}
+.pd-icon {width: 19px; height: 19px; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; fill: none; flex-shrink: 0}
+:is(.pd-bar,.pd-nav,.pd-home,.pd-bottom,.pd-crumbs) {
+  font-size: 15px;
+  line-height: 1.5;
+  letter-spacing: -.023em;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  color: var(--pd-ink);
+}
+:is(.pd-bar,.pd-nav,.pd-home,.pd-bottom,.pd-crumbs),
+:is(.pd-bar,.pd-nav,.pd-home,.pd-bottom,.pd-crumbs) * {box-sizing: border-box}
+.partner-desk :is(.pd-bar,.pd-nav,.pd-home,.pd-bottom,.pd-crumbs) a {
+  color: inherit; text-decoration: none;
+}
+:is(.pd-bar,.pd-nav,.pd-home) :where(button:not(.theme-toggle),summary) {
+  font: inherit; letter-spacing: inherit; color: inherit; cursor: pointer; border: 0;
+  background: transparent; padding: 0; text-align: inherit;
+}
+:is(.pd-bar,.pd-nav,.pd-home) :where(button,a,summary) {transition: color .14s, background-color .14s, border-color .14s}
+:is(.pd-bar,.pd-nav,.pd-home) :where(b,strong) {font-weight: 680}
+.pd-bar,.pd-brand,.pd-wordmark,.pd-tools,.pd-identity,.pd-tool,.pd-search,.pd-theme,.pd-crumbs,
+.pd-nav-top,.pd-nav-home,.pd-nav-main,.pd-nav-main > a,.pd-nav-option,.pd-nav-help,
+.pd-intro,.pd-actions,.pd-button,.pd-heading,.pd-task,.pd-text,.pd-filters,.pd-visit,.pd-table-foot,
+.pd-related,.pd-records,.pd-records h2,.pd-oil-links,.pd-notice,.pd-refresh {display: flex; align-items: center}
+.pd-tool {justify-content: center; width: 40px; height: 40px; border-radius: 9px; flex: none; position: relative}
+.pd-tool:hover,.pd-identity:hover,.pd-nav-option:hover,.pd-nav-help:hover,.pd-nav-home:hover,.pd-nav-main:hover {background: var(--pd-hover)}
+.pd-tool .pd-icon {width: 21px; height: 21px}
+
+/* Header and account */
+.pd-bar {
+  background: var(--pd-panel); border-bottom: 1px solid var(--pd-line);
+  min-height: var(--pd-bar); padding-right: var(--pd-pad); gap: var(--pd-pad); position: relative; z-index: 30;
+}
+.pd-brand {width: var(--pd-side); padding-left: 22px; flex-shrink: 0}
+.pd-wordmark {gap: 10px}
+.pd-wordmark img {object-fit: contain; flex: none}
+.pd-wordmark b {font-size: 16px; letter-spacing: .085em; line-height: 1.22; display: block; font-weight: 860}
+.pd-wordmark small {font-weight: 590; color: var(--pd-muted); font-size: 12px; display: block; margin-top: 2px}
+.pd-tools {margin-left: auto; gap: 15px; flex-shrink: 0}
+.pd-access {border: 1px solid var(--pd-line); border-radius: 6px; background: var(--pd-surface); padding: 4px 10px; color: var(--pd-muted); font-size: 13px; font-weight: 600}
+.pd-avatar::before {content: attr(data-initial)}
+.pd-avatar {display: grid; place-items: center; width: 32px; height: 32px; background: var(--pd-selected); color: white; border-radius: 50%; font-weight: 650}
+.pd-identity {gap: 9px; font-size: 14px; min-height: 42px; padding: 3px 6px 3px 0; border-radius: 22px}
+.pd-ping {position: absolute; background: var(--pd-accent); width: 8px; height: 8px; top: 6px; right: 7px; border: 1px solid var(--pd-panel); border-radius: 50%}
+.pd-search {
+  background: var(--pd-surface); border: 1px solid var(--pd-line); border-radius: 9px;
+  padding: 0 12px 0 3px; gap: 2px; color: var(--pd-muted); width: min(39vw,540px); min-width: 0;
+}
+.pd-search .pd-tool .pd-icon {width: 19px; height: 19px}
+.partner-desk .pd-search #desk-query {
+  width: 100%; min-width: 0; height: 44px; padding: 0; margin: 0; border: 0 !important;
+  background: transparent !important; outline: none; color: var(--pd-ink); font: inherit; font-weight: 500;
+}
+.pd-search:focus-within {outline: 2px solid #536c96; outline-offset: 1px}
+.pd-search input::placeholder,.pd-nav-find input::placeholder {color: var(--pd-muted); opacity: 1}
+.pd-search kbd {font: 14px/20px sans-serif; text-align: center; background: var(--pd-panel); border: 1px solid var(--pd-border); min-width: 21px; border-radius: 5px}
+.pd-popover {position: relative}
+.pd-popover summary {list-style: none}
+.pd-popover summary::-webkit-details-marker {display: none}
+.pd-pop-content {
+  position: absolute; z-index: 2; top: calc(100% + 8px); right: 0; min-width: 225px;
+  font-size: 14px; background: var(--pd-panel); border: 1px solid var(--pd-line);
+  border-radius: 12px; padding: 9px; box-shadow: 0 12px 34px #151b2824;
+  max-height: calc(100dvh - 84px); overflow: auto; overscroll-behavior: contain;
+}
+.pd-pop-content > strong {display: block; padding: 8px 11px 12px; border-bottom: 1px solid var(--pd-line)}
+.pd-pop-content > a,.pd-theme,.pd-pop-content #logout-form button {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 6px;
+  min-height: 42px; padding: 7px 11px; border-radius: 7px; font: inherit; border: 0;
+}
+.pd-pop-content a:hover,.pd-pop-content #logout-form button:hover {background: var(--pd-hover); text-decoration: underline; text-underline-offset: 3px}
+.pd-pop-content #logout-form {display: block; margin: 0; border-top: 1px solid var(--pd-line)}
+.pd-pop-content #logout-form button,.pd-alerts b {color: var(--pd-accent)}
+.pd-theme .theme-toggle {color: var(--pd-ink); padding: 5px; border: 1px solid var(--pd-line); border-radius: 6px}
+.pd-theme .theme-toggle svg {fill: currentColor}
+.pd-push {border-top: 1px solid var(--pd-line); padding: 9px 8px 4px}
+.pd-alert-hint,.pd-push span {display: block; font-size: 12px; color: var(--pd-muted); padding: 5px 11px}
+.pd-push span {padding: 7px 0 0; max-width: 235px}
+.pd-push .pd-button {width: 100%}
+.pd-push button:disabled {cursor: default; opacity: .7}
+.pd-push span.is-error {color: var(--pd-accent)}
+
+/* Menu links retain the server-supplied list and add permissions. */
+.pd-rail {position: sticky; top: 0; align-self: start; min-width: 0; height: 100vh; height: 100dvh; background: var(--pd-panel); border-right: 1px solid var(--pd-line)}
+.pd-nav {height: 100%; padding: 22px 13px 13px; display: flex; flex-direction: column; gap: 3px; overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; color: var(--pd-mid)}
+.pd-nav > * {flex-shrink: 0}
+.pd-nav-home,.pd-nav-help,.pd-nav-main {min-height: 43px; border-radius: 8px; font-weight: 590}
+.pd-nav-home,.pd-nav-help,.pd-nav-main > a {padding: 9px 13px; gap: 12px; flex: 1; border-radius: 8px}
+.pd-nav-help {flex: none}
+.pd-nav-main > a {padding-right: 0; min-height: 43px}
+.pd-nav-main .pd-expand {width: 32px; height: 38px; margin-right: 2px}
+.pd-nav-main .pd-expand .pd-icon {width: 15px; height: 15px}
+.pd-expand[aria-expanded=true] .pd-icon {transform: rotate(180deg)}
+.pd-nav-main .pd-expand:hover,.is-active .pd-expand:hover {background: #8395b536}
+.partner-desk .pd-nav-home[aria-current],.pd-nav-set.is-active .pd-nav-main {background: var(--pd-selected); color: white}
+.pd-nav-section {margin: 20px 14px 6px; font-size: 12px; color: var(--pd-muted); font-weight: 650}
+.pd-nav .pd-nav-foot {margin: auto 0 0; border-top: 1px solid var(--pd-line); padding-top: 10px; font-size: 0}
+.pd-nav-set:has(+ .pd-nav-foot) {padding-bottom: 16px}
+.pd-links {margin: 4px 0 4px 13px; border-left: 1px solid var(--pd-line); padding-left: 5px}
+.pd-nav-option {border-radius: 7px; font-size: 13px; line-height: 1.4}
+.pd-nav-option > a:first-child {display: flex; align-items: center; flex: 1; padding: 7px 5px; min-height: 36px}
+.partner-desk .pd-nav-option a[aria-current] {color: var(--pd-accent); font-weight: 730}
+.pd-nav-option .pd-add {width: 32px; height: 34px}
+.pd-nav-option .pd-add .pd-icon {width: 17px; height: 17px}
+.pd-nav-option .pd-add:hover {background: var(--pd-border)}
+.pd-nav-find {padding: 6px 0 0}
+.pd-nav-find input {font: inherit; font-size: 13px; background: var(--pd-surface); border: 1px solid var(--pd-line); border-radius: 7px; padding: 7px 10px; margin: 0; width: 100%; min-height: 36px; color: var(--pd-ink)}
+.pd-nav-find span {font-size: 13px; padding: 8px; color: var(--pd-muted)}
+.pd-nav-close,.pd-bottom,.pd-menu-toggle,.pd-expand,.pd-nav-find,.pd-drawer:not([open]) {display: none}
+.pd-ready .pd-expand {display: flex}
+.pd-ready .pd-nav-find {display: block}
+.partner-desk [hidden] {display: none !important}
+
+/* Today's desk */
+.pd-home {display: grid; grid-template-columns: minmax(0,1fr); gap: var(--pd-gap); min-width: 0}
+.pd-intro,.pd-heading,.pd-table-foot {justify-content: space-between; gap: 12px}
+.pd-intro time {color: var(--pd-muted); font-size: 14px; display: block; font-weight: 580; margin-bottom: 4px}
+.partner-desk #content #workshop-title {color: var(--pd-ink); font-size: 28px; margin: 0; font-weight: 790; line-height: 1.2; letter-spacing: -.05em}
+.pd-actions {gap: 9px}
+.pd-button {justify-content: center; gap: 7px; background: var(--pd-panel); border: 1px solid var(--pd-border); min-height: 43px; border-radius: 8px; font-size: 15px; font-weight: 650; padding: 9px 16px; white-space: nowrap; line-height: 1.4}
+.pd-button .pd-icon {width: 18px; height: 18px}
+.pd-button:hover {background: var(--pd-hover); border-color: var(--pd-muted)}
+.partner-desk .pd-home .pd-primary {background: #c01630; border-color: #c01630; color: white}
+.partner-desk .pd-home .pd-primary:hover {background: #a81429; border-color: #a81429}
+.pd-card {min-width: 0; background: var(--pd-panel); box-shadow: var(--mini-shadow); border: 1px solid var(--pd-line); border-radius: 14px}
+.pd-metrics,.pd-balances {display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); padding: 0 8px}
+.pd-metrics > a,.pd-balances > a {display: grid; align-items: center; padding: 16px 17px; position: relative; min-width: 0; color: var(--pd-ink); border-radius: 10px}
+.pd-metrics > a {grid-template-columns: 18px 1fr; grid-template-rows: auto auto; gap: 6px 8px; min-height: 92px}
+.pd-metrics > a + a::before,.pd-balances > a + a::before {content: ""; border-left: 1px solid var(--pd-line); position: absolute; inset: 18px auto 18px 0}
+.pd-metrics a:hover,.pd-balances a:hover {background: var(--pd-surface)}
+.pd-metrics .pd-icon {width: 17px; height: 17px; grid-area: 1/1; color: var(--pd-mid)}
+.pd-metrics span,.pd-balances span {font-size: 14px; font-weight: 600; color: var(--pd-mid)}
+.pd-metrics span {grid-area: 1/2}
+.pd-metrics strong {grid-area: 2/1/3/3; font-size: 29px; line-height: 1.15; font-weight: 750}
+.pd-metrics strong b {font-weight: inherit}
+.pd-metrics small {font-size: 14px; font-weight: 550; margin-left: 4px; color: var(--pd-muted)}
+.pd-new.is-pending :is(strong,.pd-icon),.pd-count {color: var(--pd-accent)}
+.pd-split {display: grid; grid-template-columns: minmax(0,3fr) minmax(0,2fr); gap: var(--pd-gap); align-items: start}
+.pd-split .pd-card,.pd-summary,.pd-prepaid {padding: 0 var(--pd-card-pad) 8px}
+.pd-split .pd-card {min-height: 274px}
+.pd-heading {min-height: 60px; border-bottom: 1px solid var(--pd-line)}
+.pd-home h2 {margin: 0; font-size: 18px; font-weight: 740; line-height: 1.25; letter-spacing: -.04em}
+.pd-count {font-size: 16px; margin-left: 4px}
+.partner-desk .pd-home .pd-text {min-height: 38px; justify-content: center; gap: 6px; font-size: 13.5px; color: var(--pd-muted); font-weight: 600}
+.pd-text .pd-icon {width: 16px; height: 16px}
+.partner-desk .pd-home :is(.pd-text,.pd-oil-links a,.pd-related a,.pd-notice a,.pd-plate a,.pd-prepaid h2 a):hover,
+.partner-desk .pd-crumbs a:hover {text-decoration: underline; text-underline-offset: 3px; color: var(--pd-accent)}
+.pd-task {gap: 14px; min-height: 69px; padding: 9px 0}
+.pd-task + .pd-task,.pd-visit + .pd-visit,.pd-all-visits {border-top: 1px solid var(--pd-line)}
+.pd-badge {display: inline-flex; white-space: nowrap; justify-content: center; align-items: center; padding: 4px 8px; line-height: 1.45; font-size: 12px; border-radius: 6px; font-weight: 670; color: #49566c; background: #eff1f5}
+.pd-booking {color: #b40c25; background: #ffecef}
+.pd-waiting_approval,.pd-waiting_parts {color: #8b4900; background: #fff3de}
+.pd-ready.pd-badge,.pd-completed {color: #09654b; background: #e2f6ed}
+.pd-in_progress,.pd-inspecting {color: #1e4db4; background: #edf3ff}
+.pd-task .pd-badge {min-width: 64px}
+.pd-subject {flex: 1; min-width: 0}
+.pd-subject time {white-space: nowrap}
+.pd-subject strong,.pd-visit-info b {display: block; font-size: 16px; line-height: 1.34; font-weight: 670}
+.pd-subject span,.pd-visit-service,.pd-visit small,.pd-subject small,.pd-table-foot > span {
+  display: block; font-size: 13.5px; margin-top: 3px; color: var(--pd-muted); line-height: 1.45;
+}
+.pd-task .pd-button {font-size: 13px; padding: 7px 10px; min-height: 37px}
+.pd-visit {gap: 14px; min-height: 52px; padding: 6px 0; font-weight: 600}
+.pd-visit:hover .pd-visit-info {text-decoration: underline; text-underline-offset: 3px}
+.pd-visit time {width: 43px; flex: none; font-weight: 650}
+.pd-visit-info {flex: 1; min-width: 0}
+.pd-visit-service {max-width: 40%; font-weight: 480; text-align: right; margin: 0}
+.pd-visit-service small {margin: 0; font-size: 12px}
+.pd-dot {width: 7px; height: 7px; border-radius: 50%; background: #b4bece; flex: none}
+.pd-visit-requested .pd-dot {background: var(--pd-accent); box-shadow: 0 0 0 4px #df27481c}
+.pd-visit-requested .pd-visit-service small {color: var(--pd-accent)}
+.pd-visit-completed .pd-dot {background: #269972}
+.pd-empty {display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; text-align: center; min-height: 200px; padding: 20px}
+.pd-empty .pd-icon {width: 26px; height: 26px; margin-bottom: 5px; color: var(--pd-muted)}
+.pd-empty span,.pd-home .pd-more-tasks {font-size: 14px; margin: 0; color: var(--pd-muted)}
+.pd-home .pd-more-tasks {padding: 10px 0 4px}
+.pd-more-tasks a {text-decoration: underline !important; text-underline-offset: 3px}
+.pd-notice,.pd-refresh {padding: 11px 16px; border-radius: 10px; border: 1px solid #daaa525e; gap: 6px 18px; flex-wrap: wrap; background: #efa93f10; font-size: 14px}
+.pd-notice a,.pd-refresh a {font-weight: 660}
+.pd-refresh a {text-decoration: underline !important; text-underline-offset: 3px}
+
+
+/* Current jobs and shop totals */
+.pd-orders .pd-heading,.pd-table-foot {padding: 0 var(--pd-card-pad)}
+.pd-filters {gap: 3px}
+.pd-filters a {display: inline-flex; align-items: center; justify-content: center; min-height: 37px; font-size: 13.5px; font-weight: 590; padding: 4px 10px; border-radius: 7px}
+.partner-desk .pd-filters a {color: var(--pd-muted)}
+.partner-desk .pd-filters a:is([aria-current],:hover) {color: var(--pd-ink); background: var(--pd-hover)}
+.pd-worktable {width: 100%; border-collapse: collapse; table-layout: fixed}
+.pd-worktable tr,.pd-worktable tbody tr:hover {background: none}
+.pd-worktable tbody tr:hover {background: var(--pd-surface)}
+.pd-worktable :is(th,td) {
+  font-family: inherit; vertical-align: middle; font-size: 14px; line-height: 1.38; padding: 10px;
+  text-align: left; border: 0; border-bottom: 1px solid var(--pd-line); color: var(--pd-ink);
+}
+.pd-worktable tr > :first-child {padding-left: var(--pd-card-pad)}
+.pd-worktable thead th {background: var(--pd-surface) !important; color: var(--pd-muted) !important; font-weight: 610; font-size: 13px; padding-block: 8px}
+.pd-worktable thead th:nth-child(1) {width: 17%}
+.pd-worktable thead th:nth-child(2) {width: 18%}
+.pd-worktable thead th:nth-child(4) {width: 11%}
+.pd-worktable thead th:nth-child(5) {width: 14%}
+.pd-worktable thead th:nth-child(6) {width: 14%}
+.pd-worktable thead th:nth-child(7) {width: 56px}
+.pd-worktable tr > :nth-child(6) {text-align: right; font-weight: 680}
+.pd-worktable .pd-print {padding: 0 12px 0 0; color: var(--pd-muted)}
+.pd-print .pd-icon {width: 17px; height: 17px}
+.pd-plate a {display: inline-block; font-weight: 700}
+.pd-worktable small,.pd-balances small {font-size: 12px; display: block; margin-top: 3px; font-weight: 450; color: var(--pd-muted)}
+.pd-price span,.pd-owner-label {color: var(--pd-muted); font-weight: 460}
+.pd-owner-label {display: none}
+.pd-table-foot {min-height: 47px}
+.pd-table-foot > span {margin: 0}
+.pd-balances {padding: 2px 0}
+.pd-balances a {padding-inline: 14px}
+.pd-balances a:first-child {padding-left: 0}
+.pd-balances strong {font-size: clamp(17px,1.5vw,23px); margin-top: 5px}
+.pd-records,.pd-related,.pd-oil-links {gap: 8px 20px; flex-wrap: wrap}
+.pd-records {padding: 15px var(--pd-card-pad); gap: 10px}
+.pd-records h2 {margin-right: auto; gap: 8px}
+.pd-records .pd-button {font-size: 14px; min-height: 40px; padding: 7px 11px}
+.pd-related {border-top: 1px solid var(--pd-line); padding-top: 7px}
+.pd-related a,.pd-oil-links a {display: inline-flex; align-items: center; gap: 5px; font-size: 14px; font-weight: 590; min-height: 36px}
+.pd-prepaid {padding-top: 17px}
+.pd-oil-links {padding-top: 8px}
+.pd-prepaid .pd-notice {margin-bottom: 8px}
+.pd-prepaid .pd-notice a {margin-top: 6px}
+.pd-help {padding: 0 var(--pd-card-pad)}
+.pd-help summary {padding: 15px 0; font-weight: 670}
+.pd-help[open] {padding-bottom: 14px}
+.pd-help ol {margin: 0 0 16px; padding-left: 19px}
+.pd-help :is(li,p) {font-size: 14px; line-height: 1.65; color: var(--pd-muted); margin: 5px 0}
+.pd-help strong {color: var(--pd-ink); margin-right: 6px}
+
+/* The same shell surrounds the Django lists, editor and workshop tools. */
+.pd-crumbs {padding: 20px var(--pd-pad) 0; gap: 10px; font-size: 13px; color: var(--pd-muted); flex-wrap: wrap; max-width: 1550px; margin-inline: auto}
+.pd-crumbs > * + *::before {content: "/"; margin-right: 10px; opacity: .65}
+.pd-crumbs span {font-weight: 650; color: var(--pd-mid)}
+.partner-desk .pd-crumbs ~ #content {padding-top: 15px}
+.partner-desk #content > h1,.partner-desk #content > h2 {color: var(--pd-ink); letter-spacing: -.035em}
+.partner-desk #content h1 {line-height: 1.32; overflow-wrap: anywhere}
+.partner-desk #content-main {min-width: 0; max-width: 100%}
+.partner-desk #content-main :is(.module,#changelist,#changelist-filter,.submit-row) {
+  border-color: var(--pd-line); background: var(--pd-panel) !important; box-shadow: var(--mini-shadow); border-radius: 12px;
+}
+.partner-desk #content-main :is(.module h2,.module caption,#changelist-filter h2,#changelist .actions,thead th) {
+  color: var(--pd-mid) !important; background: var(--pd-surface) !important;
+}
+.partner-desk #content-main #changelist .results {min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain}
+.partner-desk #content-main #changelist :is(td,th) {border-color: var(--pd-line); line-height: 1.5}
+.partner-desk #content-main #changelist-filter {align-self: start; border: 1px solid var(--pd-line)}
+.partner-desk #content-main .object-tools {display: flex; flex-wrap: wrap; gap: 7px; justify-content: flex-end}
+.partner-desk #content-main .object-tools li {height: auto; margin: 0}
+.partner-desk #content-main .object-tools a {font-weight: 630; font-size: 13px; letter-spacing: -.02em; border-radius: 8px; align-items: center; justify-content: center; display: inline-flex; padding: 8px 13px; line-height: 1.5}
+.partner-desk #content-main .object-tools a.addlink {background-image: none; background-color: #bd1630; color: white}
+.partner-desk #content-main .object-tools a.addlink:hover {background-color: #a5152b}
+.partner-desk #content-main .submit-row {gap: 8px; padding: 14px}
+.partner-desk #content-main .submit-row :is(input,a) {border-radius: 8px}
+.partner-desk #content-main fieldset .form-row {border-color: var(--pd-line)}
+.partner-desk #content-main fieldset .form-row label {color: var(--pd-mid)}
+.partner-desk #content-main :is(select,textarea,input:not([type=checkbox],[type=radio],[type=hidden],[type=submit],[type=button],[type=file])) {
+  border-color: var(--pd-border); border-radius: 7px; color: var(--pd-ink); background-color: var(--pd-panel)
+}
+.partner-desk #content-main .results table a {text-underline-offset: 3px}
+.partner-desk #content-main .results table a:hover {text-decoration: underline}
+.partner-desk :is(.shopdesk,.work-board,.workshop-dashboard) {color: var(--pd-ink)}
+.partner-desk :is(.shopdesk article,.work-board article,.workshop-panel,.workshop-metric,.workshop-nav a) {background: var(--pd-panel)}
+.partner-desk .workshop-nav a[aria-current] {background: #b51832}
+
+
+@media (min-width: 1024px) {
+  .pd-bar {position: sticky; top: 0}
+  .pd-rail {top: var(--pd-bar); height: calc(100vh - var(--pd-bar)); height: calc(100dvh - var(--pd-bar))}
+  .partner-desk :is(a,button,input,select,textarea,summary,[id]) {scroll-margin-top: calc(var(--pd-bar) + 12px)}
+}
+@media (max-width: 1150px) {
+  body.partner-desk {--pd-card-pad: 16px; --pd-gap: 14px}
+  .pd-tools {gap: 8px}
+  .pd-identity b {max-width: 110px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis}
+  .pd-task,.pd-visit {gap: 9px}
+  .pd-subject strong,.pd-visit-info b {font-size: 15px}
+  .pd-worktable :is(th,td) {padding-inline: 7px}
+}
+@media (max-width: 1023px) {
+  body.partner-desk {--pd-side: auto; --pd-pad: 20px; --pd-bar: 65px}
+  body.partner-desk #main {display: block}
+  .pd-rail {display: contents}
+  .pd-bar {padding-inline: var(--pd-pad); gap: 18px}
+  .pd-menu-toggle,.pd-nav-close {display: flex}
+  .pd-nav {display: none}
+  .pd-nav:target,.pd-drawer[open] .pd-nav {display: flex}
+  .pd-rail .pd-nav:target {position: fixed; z-index: 120; inset: 0; width: min(350px,93vw); background: var(--pd-panel); box-shadow: 0 0 0 100vmax #0b122150}
+  .pd-drawer {
+    position: fixed; inset: 0 auto 0 0; margin: 0; padding: 0; color: var(--pd-ink); border: none;
+    background: var(--pd-panel); width: min(350px,93vw); height: 100%; max-height: 100%; max-width: none;
+  }
+  .pd-drawer::backdrop {background: #0b12215e}
+  html:has(.pd-drawer[open]) {overflow: hidden}
+  .pd-drawer .pd-nav {padding: 13px 16px calc(24px + env(safe-area-inset-bottom))}
+  .pd-nav-top {gap: 8px}
+  .pd-nav-main .pd-expand,.pd-nav-option .pd-add,.pd-nav-close {width: 44px; height: 44px}
+  .pd-nav-option a:first-child {font-size: 14px; min-height: 44px}
+  .pd-nav-find input {font-size: 16px; min-height: 44px}
+  .pd-brand {padding: 0; gap: 6px; margin-left: -9px}
+  .pd-wordmark {gap: 8px}
+  .pd-wordmark img {width: 34px; height: 38px}
+  .pd-wordmark b {font-size: 14px}
+  .pd-wordmark small {font-size: 11px}
+  .pd-search {width: min(45vw,450px); flex: 1}
+  .pd-search kbd,.pd-identity b {display: none}
+  .pd-identity {justify-content: center; width: 42px; padding: 0}
+  body.partner-desk #content {padding-top: 21px; padding-bottom: calc(92px + env(safe-area-inset-bottom))}
+  .partner-desk :is(a,button,input,select,textarea,summary,[id]) {scroll-margin-bottom: calc(82px + env(safe-area-inset-bottom))}
+  .pd-bottom {
+    display: flex; z-index: 26; position: fixed; inset: auto 0 0; background: var(--pd-panel);
+    border-top: 1px solid var(--pd-line); padding: 0 5px env(safe-area-inset-bottom); box-shadow: 0 -4px 20px #1e233407;
+  }
+  .pd-bottom a {display: flex; flex: 1; justify-content: center; flex-direction: column; align-items: center; font-size: 12px; font-weight: 600; min-height: 62px; gap: 4px}
+  .partner-desk .pd-bottom {color: var(--pd-mid)}
+  .partner-desk .pd-bottom a[aria-current] {color: var(--pd-accent)}
+  .pd-bottom a:hover {background: var(--pd-hover)}
+  .pd-bottom .pd-icon {width: 21px; height: 21px}
+  .pd-metrics > a {padding-inline: 14px}
+  .pd-table-foot a,.pd-filters a,.pd-task .pd-button {min-height: 42px}
+}
+@media (min-width: 721px) and (max-width: 900px) {
+  .pd-visit {gap: 7px}
+  .pd-visit time {width: 40px; font-size: 14px}
+  .pd-visit-service {font-size: 12px; max-width: 35%}
+  .pd-visit-info b,.pd-subject strong {font-size: 14px}
+  .pd-task .pd-button {padding-inline: 7px}
+  .pd-balances a {padding-inline: 9px}
+  .pd-worktable :is(th,td) {font-size: 13px; padding-inline: 4px}
+  .pd-worktable thead th:nth-child(1) {width: 19%}
+  .pd-worktable thead th:nth-child(5) {width: 15%}
+  .pd-worktable thead th:nth-child(7) {width: 46px}
+  .pd-worktable .pd-badge {padding-inline: 5px}
+  .pd-worktable small {font-size: 11px}
+}
+@media (max-width: 720px) {
+  body.partner-desk {--pd-pad: 15px; --pd-gap: 13px; --pd-card-pad: 15px}
+  body.partner-desk #content {padding-top: 18px}
+  .pd-bar {display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-rows: 58px; padding-bottom: 11px; gap: 0 5px; min-height: 0}
+  .pd-bar:not(:has(.pd-search)) {padding-bottom: 0}
+  .pd-search {width: 100%; grid-column: 1/-1; grid-row: 2}
+  .pd-brand {margin: 0}
+  .pd-brand .pd-menu-toggle {display: none}
+  .pd-tools {grid-area: 1/2; gap: 2px; margin: 0 -6px 0 0}
+  .pd-popover {position: static}
+  .pd-pop-content {top: 54px; right: 12px; width: min(290px,calc(100vw - 24px)); max-height: calc(100dvh - 126px)}
+  .pd-search #desk-query {font-size: 16px !important}
+  .pd-wordmark img {width: 29px; height: 32px}
+  .pd-wordmark b {font-size: 13px}
+  .pd-wordmark small {font-size: 11px}
+  .pd-avatar {width: 30px; height: 30px; font-size: 13px}
+  .pd-access {font-size: 11px; padding-inline: 7px}
+  .pd-tools :is(.pd-tool,.pd-identity) {width: 44px; min-height: 44px}
+  .pd-ping {top: 9px; right: 8px}
+  .pd-intro {gap: 6px; flex-wrap: wrap}
+  .pd-intro time {font-size: 12.5px; margin-bottom: 3px}
+  .partner-desk #content #workshop-title {font-size: 22px}
+  .pd-actions {gap: 6px}
+  .pd-actions .pd-button,.pd-records .pd-button {gap: 4px; min-height: 44px; font-size: 13.5px; padding: 8px 12px}
+  .pd-actions .pd-icon {width: 16px; height: 16px}
+  .pd-card {border-radius: 12px}
+  .pd-metrics {padding: 0}
+  .pd-metrics > a {display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 10px 1px; gap: 4px; min-height: 73px}
+  .pd-metrics > a + a::before {inset-block: 15px}
+  .pd-metrics small,.pd-metrics .pd-icon {display: none}
+  .pd-metrics span {font-size: 13px}
+  .pd-metrics strong {font-size: 23px}
+  .pd-split {grid-template-columns: minmax(0,1fr)}
+  .pd-split .pd-card {min-height: 0; padding-bottom: 6px}
+  .pd-home h2 {font-size: 17px}
+  .pd-heading {min-height: 50px; gap: 5px}
+  .pd-task {display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 4px 8px; min-height: 69px; padding: 9px 0}
+  .pd-task .pd-badge {grid-area: 1/1; min-width: 0; padding: 3px 7px; line-height: 1.45}
+  .pd-task .pd-subject {display: contents}
+  .pd-task strong {grid-area: 1/2; font-size: 14px}
+  .pd-task .pd-subject :is(span,small) {grid-column: 1/3; margin: 0; font-size: 13px}
+  .pd-task .pd-subject small {grid-row: 3}
+  .pd-task .pd-button {grid-area: 1/3/4/4; min-height: 44px; padding-inline: 9px}
+  .pd-visit {gap: 11px; min-height: 52px}
+  .pd-empty {min-height: 127px; padding: 16px 4px; gap: 4px}
+  .pd-empty span {font-size: 13px}
+  .pd-balances {grid-template-columns: repeat(2,minmax(0,1fr))}
+  .pd-balances > a {padding: 12px 4px 12px 10px; border-radius: 0}
+  .pd-balances > a:nth-child(odd) {padding-left: 0}
+  .pd-balances > a:nth-child(odd)::before {content: none}
+  .pd-balances > a:nth-child(n+3) {border-top: 1px solid var(--pd-line)}
+  .pd-balances small {font-size: 11px}
+  .pd-related,.pd-oil-links {gap: 0 14px}
+  .pd-related a,.pd-oil-links a,.partner-desk .pd-home .pd-text {min-height: 44px; font-size: 13px}
+  .pd-records {display: grid; grid-template-columns: 1fr 1fr; gap: 8px}
+  .pd-records h2,.pd-records a:first-of-type {grid-column: 1/-1}
+  .pd-records h2 {margin-bottom: 4px}
+  .pd-notice {font-size: 13px; padding: 10px 12px}
+  .pd-orders .pd-heading {flex-wrap: wrap; gap: 2px; min-height: 54px}
+  .pd-filters {gap: 1px}
+  .pd-filters a {font-size: 12.5px; min-height: 42px; padding: 6px}
+  .pd-worktable,.pd-worktable tbody {display: block}
+  .pd-worktable thead {position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden}
+  .pd-worktable tbody tr {
+    display: grid; grid-template-columns: minmax(0,1fr) auto auto; gap: 4px 8px; padding: 13px var(--pd-card-pad);
+    grid-template-areas: "plate state state" "model model model" "job job job" "owner price print";
+    align-items: center; border-bottom: 1px solid var(--pd-line);
+  }
+  .pd-worktable tbody tr > :is(td,th) {display: block; padding: 0; line-height: 1.5; border: 0; width: auto; min-width: 0}
+  .pd-worktable .pd-plate {grid-area: plate}
+  .pd-worktable .pd-model {grid-area: model}
+  .pd-worktable .pd-model small {display: inline; margin-left: 8px}
+  .pd-worktable .pd-job {grid-area: job; color: var(--pd-muted)}
+  .pd-worktable .pd-owner {grid-area: owner}
+  .pd-worktable .pd-price {grid-area: price}
+  .pd-worktable .pd-print {grid-area: print}
+  .pd-worktable .pd-state {grid-area: state; justify-self: end; text-align: right}
+  .pd-worktable .pd-owner-label {display: inline}
+  .pd-worktable .pd-print .pd-tool {width: 44px; height: 44px; border: 1px solid var(--pd-line)}
+  .pd-table-foot > span {font-size: 12px}
+  .pd-crumbs {gap: 7px; padding-top: 14px; font-size: 12px}
+  .partner-desk #content > h1 {font-size: 22px}
+  .partner-desk #content-main .object-tools {float: none; margin: 0 0 14px; padding: 0; justify-content: flex-start}
+  .partner-desk #content-main .object-tools a {min-height: 42px; box-sizing: border-box}
+}
+@media (max-width: 420px) {
+  .pd-quote .pd-icon {display: none}
+  .pd-actions .pd-button {padding-inline: 9px}
+  .pd-subject strong {font-size: 13.5px}
+}
+@media (max-width: 359px) {
+  body.partner-desk {--pd-pad: 10px; --pd-card-pad: 11px}
+  .pd-actions .pd-icon {display: none}
+  .pd-actions .pd-button,.pd-task .pd-button {padding-inline: 7px; font-size: 12.5px}
+  .pd-orders .pd-heading h2 {font-size: 15px}
+  .pd-filters a {padding-inline: 4px; font-size: 12px}
+  .pd-task {column-gap: 5px}
+  .pd-task strong {font-size: 13px}
+  .pd-metrics span,.pd-task .pd-subject span {font-size: 12px}
+  .pd-task .pd-badge {font-size: 11px}
+  .pd-bottom a {font-size: 11px}
+  .pd-access {display: none}
+}
+@media (prefers-reduced-motion: reduce) {
+  .partner-desk :is(a,button,summary) {transition: none}
+}
+@media print {
+  .partner-desk :is(.pd-bar,.pd-rail,.pd-bottom,.pd-crumbs,.pd-drawer) {display: none}
+  body.partner-desk #main {display: block}
+  body.partner-desk #content {padding: 0}
+  .pd-card,.pd-task,.pd-visit,.pd-worktable tr {break-inside: avoid}
+}

@@ -1,0 +1,220 @@
+/* Partner list and edit pages. The scoped Django forms, URLs, and actions stay intact. */
+.partner-desk #content-main {box-sizing: border-box}
+html body.partner-desk #main #content-main {background: transparent !important}
+.partner-desk #content #content-main #changelist {
+  display: flex; flex-direction: column; width: 100%; box-sizing: border-box;
+}
+.partner-desk #changelist .changelist-form-container {min-width: 0; max-width: none; width: 100%}
+.partner-desk #changelist #toolbar {
+  padding: 13px 16px; margin: 0; border-bottom: 1px solid var(--pd-line); background: var(--pd-panel);
+}
+.partner-desk #toolbar #changelist-search > div {display: flex; align-items: center; flex-wrap: wrap; gap: 8px}
+.partner-desk #toolbar #changelist-search input#searchbar {
+  height: 40px; flex: 1 1 140px; min-width: 0; max-width: 400px; padding: 7px 10px; margin: 0; font-size: 15px; box-sizing: border-box;
+}
+.partner-desk #toolbar #changelist-search input[type=submit] {
+  border-radius: 8px; padding: 8px 16px; border: 1px solid var(--pd-border); font-weight: 660;
+  color: var(--pd-ink); background: var(--pd-surface); min-height: 40px; margin: 0; font-size: 14px;
+}
+.partner-desk #toolbar #changelist-search input[type=submit]:hover {background: var(--pd-hover)}
+.partner-desk #toolbar #searchbar_helptext {font-size: 13px; margin-top: 0; color: var(--pd-muted)}
+.pd-list-filter {width: 100%; align-self: stretch; order: -1; flex: none; border-bottom: 1px solid var(--pd-line)}
+.pd-list-filter > summary,.pd-mobile-sort > summary,.pd-schedule-settings > summary {
+  font-size: 14px; padding: 12px 16px; font-weight: 680; cursor: pointer; color: var(--pd-mid);
+}
+.pd-list-filter > summary:hover,.pd-schedule-settings > summary:hover {background: var(--pd-hover)}
+.pd-list-filter > summary span {margin-left: 10px; color: var(--pd-accent); font-weight: 610}
+.partner-desk #content-main #changelist .pd-list-filter #changelist-filter {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 8px; width: auto; min-width: 0;
+  margin: 0; padding: 0 16px 14px; border: 0; align-items: start;
+}
+.pd-list-filter #changelist-filter-header {position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden}
+.pd-list-filter #changelist-filter-extra-actions {grid-column: 1/-1; display: flex; flex-wrap: wrap; gap: 18px; padding: 0}
+.pd-list-filter #changelist-filter-extra-actions h3 {margin: 0; padding: 0}
+.partner-desk #changelist-filter details {border: 1px solid var(--pd-line); border-radius: 8px; margin: 0; background: var(--pd-surface); overflow: auto; max-height: 245px}
+.partner-desk #changelist-filter details > summary {font-weight: 650; font-size: 14px; padding: 10px}
+.partner-desk #changelist-filter ul {padding: 0 8px 8px; margin: 0}
+.partner-desk #changelist-filter li {padding: 0}
+.partner-desk #changelist-filter li a {display: block; padding: 6px 9px; font-size: 13px; border-radius: 6px; overflow-wrap: anywhere; white-space: normal}
+.partner-desk #changelist-filter li.selected a,.partner-desk #changelist-filter li a:hover {background: var(--pd-panel); color: var(--pd-accent); font-weight: 650}
+.partner-desk .desk-tabs {padding: 13px 16px 0; gap: 6px}
+.partner-desk .desk-tabs a {background: var(--pd-surface); font-size: 13px; border: 1px solid var(--pd-line); color: var(--pd-mid) !important}
+.partner-desk .desk-tabs a[aria-current],.partner-desk .desk-tabs a:hover {color: var(--pd-ink) !important; border-color: var(--pd-muted); background: var(--pd-panel)}
+.partner-desk .desk-balance {padding: 13px 16px; font-size: 14px; color: var(--pd-mid)}
+.partner-desk #changelist .results {container-type: inline-size}
+.partner-desk #changelist #result_list {width: 100%}
+.partner-desk #result_list tbody tr:not(.selected):hover {background: var(--pd-surface)}
+.partner-desk #result_list tbody :is(td,th) {vertical-align: middle; font-size: 14px; padding: 12px}
+.partner-desk #result_list .field-visit_summary small {display: block; color: var(--pd-muted); margin-top: 4px; font-size: 12px}
+.partner-desk #result_list .field-estimate_total {font-weight: 680; white-space: nowrap}
+.partner-desk #result_list :is(.field-work_order_button,.field-print_document,.field-quote_print_link,.field-work_link) :is(a,button) {
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 38px; white-space: nowrap;
+  font-size: 13px; font-weight: 650; border-radius: 8px; border: 1px solid var(--pd-border);
+  color: var(--pd-ink) !important; background: var(--pd-panel) !important; padding: 8px 12px;
+}
+.partner-desk #result_list .field-work_order_button button[name=convert_estimate] {background: #bc1730 !important; color: white !important; border-color: #bc1730}
+.partner-desk #result_list .field-work_order_button button[name=convert_estimate]:hover {background: #a3162b !important}
+.partner-desk #result_list .pd-mobile-sort,.pd-mobile-sort {display: none}
+.pd-booking-head,.pd-booking-head nav {display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px}
+.pd-booking-head {margin-bottom: 16px}
+.partner-desk #content .pd-booking-head h1 {margin: 0}
+.pd-booking-head nav a {display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; border: 1px solid var(--pd-border); background: var(--pd-panel); color: var(--pd-ink); padding: 8px 13px; font-size: 14px; font-weight: 620}
+.pd-booking-head nav a:first-child {background: var(--pd-selected); border-color: var(--pd-selected); color: white}
+.pd-booking-head a:hover {text-decoration: underline; text-underline-offset: 3px}
+.pd-schedule-settings {margin: 16px 0; border: 1px solid var(--pd-line); border-radius: 12px; background: var(--pd-panel); overflow: hidden}
+.pd-schedule-settings > summary span {font-size: 12px; font-weight: 500; color: var(--pd-muted); margin-left: 8px}
+.pd-schedule-settings .booking-setup {margin: 0; padding: 15px; border: none; border-radius: 0}
+.pd-schedule-settings .booking-setup__eyebrow {display: none}
+.partner-desk .partner-calendar {padding: 18px; border-color: var(--pd-line); border-radius: 14px; background: var(--pd-panel)}
+.partner-desk .partner-calendar-heading .partner-calendar-eyebrow {display: none}
+.partner-desk #content .partner-calendar #partner-calendar-title {font-size: 23px; margin-bottom: 4px}
+.partner-desk .partner-calendar .partner-day-cell:not(.has-events) {min-height: 70px}
+.partner-desk .partner-day-cell.is-outside .partner-day-number {opacity: 1; color: var(--pd-muted)}
+.partner-desk.model-partnerposintegration #content div[role="note"] {
+  background: var(--pd-panel) !important; color: var(--pd-ink) !important;
+  border-color: var(--pd-accent) !important; font-size: 14px;
+}
+.partner-desk .partner-calendar .partner-event {overflow-wrap: anywhere; white-space: normal}
+.partner-desk .partner-event :is(strong,span) {white-space: normal; line-height: 1.45}
+.pd-day-more {min-width: 0; grid-column: 1/-1}
+.pd-day-more summary {
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+  min-height: 36px; font-weight: 620; font-size: 13px; color: var(--pd-mid);
+  border: 1px solid var(--pd-line); border-radius: 6px;
+}
+.pd-day-more summary:hover {background: var(--pd-hover)}
+.pd-day-more summary::-webkit-details-marker {display: none}
+.pd-day-more[open] summary {margin-bottom: 6px}
+.pd-day-more[open] .pd-more-label,.pd-day-more:not([open]) .pd-less-label {display: none}
+@media (max-width: 1023px) {.pd-day-more summary {min-height: 44px}}
+.partner-desk .partner-booking-list-heading {margin-top: 20px; padding: 0}
+.partner-desk .partner-booking-list-heading h2 {font-size: 18px; margin: 0}
+.partner-desk .partner-booking-list-heading p {font-size: 13px; color: var(--pd-muted); margin-top: 4px}
+@container (max-width: 940px) {
+  .partner-desk .pd-mobile-sort {display: block; padding: 0 0 0 0; color: var(--pd-muted); border-block: 1px solid var(--pd-line)}
+  .partner-desk .pd-mobile-sort a {font-size: 13px; display: inline-flex; padding: 9px; margin: 0 0 7px 6px; border: 1px solid var(--pd-line); border-radius: 6px}
+  body.partner-desk #changelist #result_list.pd-labelled {display: block; min-width: 0}
+  body.partner-desk #changelist #result_list.pd-labelled thead {display: none}
+  body.partner-desk #changelist #result_list.pd-labelled tbody {display: block}
+  body.partner-desk #changelist #result_list.pd-labelled tbody tr {
+    display: grid; gap: 12px 16px; padding: 16px; grid-template-columns: repeat(3,minmax(0,1fr));
+    border-bottom: 1px solid var(--pd-line); align-items: start;
+  }
+  body.partner-desk #changelist #result_list.pd-labelled tbody tr > :is(td,th) {
+    display: block; grid-area: auto; min-width: 0; text-align: left; white-space: normal; font-size: 14px; border: none;
+    padding: 0; overflow-wrap: anywhere; background: transparent !important;
+  }
+  body.partner-desk #changelist #result_list.pd-labelled :is(td,th)[data-pd-label]::before {
+    content: attr(data-pd-label); font-weight: 530; font-size: 12px; display: block;
+    color: var(--pd-muted); line-height: 1.5; margin: 0 0 2px;
+  }
+  body.partner-desk #changelist #result_list.pd-labelled td:is(.field-visit_summary,.field-order_number) {grid-column: span 2}
+  body.partner-desk #changelist #result_list.pd-labelled tbody tr :is(.field-work_order_button,.field-print_document,.field-quote_print_link,.field-work_link) :is(a,button) {min-height: 44px}
+}
+@container (max-width: 580px) {
+  body.partner-desk #changelist #result_list.pd-labelled tbody tr {grid-template-columns: repeat(2,minmax(0,1fr)); padding: 14px; gap: 12px 10px}
+  body.partner-desk #changelist #result_list.pd-labelled tbody tr > :is(.field-order_number,.field-visit_summary,.field-booking_time) {grid-column: 1/-1}
+  body.partner-desk #changelist #result_list.pd-labelled tbody tr > .field-order_number a {display: inline-flex; flex-wrap: wrap; gap: 1px 8px; align-items: center}
+  body.partner-desk #changelist #result_list.pd-labelled .field-order_number small {margin: 0}
+  body.partner-desk #changelist #result_list.pd-labelled tbody tr :is(.field-print_document,.field-work_order_button) {align-self: end}
+  body.partner-desk #changelist #result_list.pd-labelled tbody tr :is(.field-print_document,.field-work_order_button) :is(a,button) {width: 100%; padding: 7px}
+}
+
+/* Forms and editors */
+.partner-desk #content-main form > div > fieldset.module.aligned:not(.collapse) {overflow: visible; margin-bottom: 16px}
+.partner-desk #content-main .module h2.fieldset-heading,.partner-desk #content-main .inline-group h2 {
+  font-size: 15px; font-weight: 710; letter-spacing: -.02em; border: 0;
+  border-bottom: 1px solid var(--pd-line); padding: 13px 17px; border-radius: 11px 11px 0 0;
+}
+.partner-desk #content-main .aligned:not(.collapse) > .form-row {padding: 13px 17px; box-sizing: border-box}
+.partner-desk .aligned label {font-size: 14px; font-weight: 600}
+.partner-desk #content-main .aligned :is(.help, .helptext) {color: var(--pd-muted); font-size: 13px; line-height: 1.55}
+.partner-desk #content-main :is(input:not([type=checkbox],[type=radio],[type=hidden],[type=file]),select,textarea) {box-sizing: border-box; min-height: 38px; max-width: 100%}
+.partner-desk #content-main :is(select,textarea,input[type=text],input[type=number],input[type=email],input[type=tel]) {font-size: 14px; padding: 7px 9px}
+.partner-desk #content-main .submit-row input {min-height: 42px; font-weight: 620}
+.partner-desk #content-main .related-widget-wrapper {min-width: 0; flex-wrap: wrap; align-items: center}
+.partner-desk #content-main .related-widget-wrapper select {max-width: 100%; min-width: 0}
+.partner-desk #partnerworkorder_form :is(.order-jump,details.module) {margin-bottom: 14px}
+.partner-desk #partnerworkorder_form .order-jump {box-shadow: 0 4px 12px #17192409}
+.partner-desk #partnerworkorder_form .order-jump a {line-height: 1.3; font-weight: 660}
+.partner-desk #partnerworkorder_form .order-jump a:hover {color: var(--pd-accent)}
+.partner-desk #partnerworkorder_form > div > p {font-size: 14px; color: var(--pd-mid); line-height: 1.55; margin-bottom: 12px}
+@media (min-width: 1024px) {
+  .partner-desk #partnerworkorder_form .order-jump {top: var(--pd-bar)}
+  .partner-desk #partnerworkorder_form :is(.fieldset-heading,.inline-group,input,select,textarea) {scroll-margin-top: calc(var(--pd-bar) + 66px)}
+}
+.partner-desk #content-main #partnertaxinvoice_form {grid-template-columns: minmax(0,1fr)}
+.partner-desk #partnertaxinvoice_form > div {min-width: 0}
+.partner-desk #content-main .estimate-items-editor {width: 100%; min-width: 0}
+.partner-desk .estimate-items-editor > p {font-size: 13px; color: var(--pd-muted); padding: 0; margin: 0 0 10px}
+.partner-desk #content-main .estimate-item {
+  display: grid !important; grid-template-columns: minmax(105px,1fr) minmax(120px,2fr) 80px minmax(92px,1fr) minmax(74px,1fr) auto;
+  background: var(--pd-surface); padding: 13px; border-radius: 10px; border: 1px solid var(--pd-line); box-sizing: border-box;
+}
+.partner-desk #content-main .estimate-item :is(input,select) {min-width: 0; width: 100% !important; margin: 0}
+.partner-desk #content-main .estimate-item .catalog:not([hidden]) {grid-column: 1/-1; grid-row: 2; display: grid; grid-template-columns: 1fr 1fr; gap: 8px}
+.partner-desk #content-main .estimate-item .catalog small {grid-column: 1/-1}
+.partner-desk #content-main .estimate-item output {font-weight: 680; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; text-align: right}
+.partner-desk #content-main .estimate-items-editor button {
+  min-height: 39px; border-radius: 8px; padding: 8px 12px; font-size: 13px; font-weight: 670; color: var(--pd-ink);
+  border: 1px solid var(--pd-border); background: var(--pd-panel); cursor: pointer; white-space: nowrap;
+}
+.partner-desk #content-main .estimate-items-editor .remove {color: var(--pd-accent)}
+.partner-desk #content-main .estimate-items-editor button:hover {background: var(--pd-hover)}
+.partner-desk #content-main .estimate-total {display: inline-block; margin: 8px; font-size: 17px}
+@media (max-width: 1160px) {
+  .partner-desk #content-main .estimate-item {grid-template-columns: minmax(100px,1fr) minmax(105px,1.5fr) auto auto}
+  .partner-desk .estimate-item .title {grid-column: 2/-1}
+  .partner-desk #content-main .estimate-item .catalog:not([hidden]) {grid-row: auto}
+}
+@media (max-width: 1023px) {
+  body.partner-desk.model-partnertaxinvoice #content-main .submit-row {position: static}
+  .partner-desk #content-main #changelist-filter details a {min-height: 38px; display: flex; align-items: center; box-sizing: border-box}
+  .partner-desk #changelist .desk-tabs a {min-height: 41px}
+}
+@media (max-width: 800px) {
+  .partner-desk #content-main :is(.form-row,.form-row > div,.flex-container,.fieldBox,.form-multiline,.related-widget-wrapper) {min-width: 0; max-width: 100%; box-sizing: border-box}
+  .partner-desk #content-main .aligned:not(.collapse) > .form-row {padding: 12px 14px}
+  .partner-desk #content-main .aligned .fieldBox {margin-right: 0}
+  .partner-desk #content-main .aligned .form-row .flex-container > :is(input[type=text],input[type=number],input[type=email],input[type=tel],select,textarea) {width: 100%}
+  .partner-desk #content-main .related-widget-wrapper {display: flex; align-items: center; gap: 5px}
+  .partner-desk #content-main .related-widget-wrapper select {flex: 1 1 115px; width: 0}
+  .partner-desk #content-main .related-widget-wrapper-link {display: inline-flex; justify-content: center; align-items: center; width: 30px; height: 40px; margin: 0}
+  .partner-desk #content-main .related-widget-wrapper-link img {width: 18px; height: 18px}
+  .partner-desk #content-main .related-widget-wrapper-link[aria-disabled=true] {opacity: .45}
+  .partner-desk #content-main .aligned label {font-size: 14px; padding: 0 0 6px}
+  .partner-desk #content-main :is(select,textarea,input[type=text],input[type=number],input[type=email],input[type=tel]) {font-size: 16px; min-height: 42px}
+  .partner-desk #content-main .estimate-item {grid-template-columns: minmax(90px,.75fr) minmax(0,1.25fr); padding: 10px}
+  .partner-desk #content-main .estimate-item output {text-align: left}
+  .partner-desk #content-main .estimate-items-editor button {min-height: 43px}
+  .partner-desk #content-main .estimate-item .catalog:not([hidden]) {grid-template-columns: minmax(0,1fr)}
+  .partner-desk #content-main .estimate-item :is(input,select) {padding-inline: 6px}
+  .partner-desk #content-main .estimate-total {font-size: 16px}
+}
+@media (max-width: 720px) {
+  .partner-desk #changelist #toolbar {padding: 10px 12px}
+  .partner-desk #toolbar #changelist-search input#searchbar {font-size: 16px; min-height: 44px}
+  .partner-desk #toolbar #changelist-search input[type=submit] {min-height: 44px; padding-inline: 12px}
+  .partner-desk #content-main #changelist .pd-list-filter #changelist-filter {padding-inline: 12px}
+  .pd-booking-head {align-items: stretch; flex-direction: column; gap: 12px}
+  .pd-booking-head nav a {flex: 1; font-size: 13px; min-height: 42px; padding: 6px; white-space: nowrap; box-sizing: border-box}
+  .partner-desk .partner-calendar {padding: 14px}
+  .partner-desk .partner-calendar .partner-day-cell:not(.has-events) {min-height: 0}
+  .partner-desk .partner-calendar-description {font-size: 13px}
+  .pd-schedule-settings > summary span {display: block; margin: 5px 0 0 15px}
+  .partner-desk .desk-tabs {padding: 10px 11px; gap: 5px}
+  .partner-desk .desk-tabs a {font-size: 12px; padding-inline: 8px}
+  .partner-desk .desk-balance {padding: 12px; gap: 5px 13px; font-size: 13px}
+  .partner-desk #content-main #partnertaxinvoice_form .invoice-items-table {display: block; width: 100%; min-width: 0}
+  .partner-desk #partnertaxinvoice_form .invoice-items-table tbody {display: block}
+  .partner-desk #partnertaxinvoice_form .invoice-items-table thead {display: none}
+  .partner-desk #partnertaxinvoice_form .invoice-items-table tr {display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.5fr); padding: 10px; gap: 8px; border-top: 1px solid var(--pd-line)}
+  .partner-desk #content-main #partnertaxinvoice_form .invoice-items-table td {display: block; width: auto; min-width: 0; padding: 0; border: none; white-space: normal}
+  .partner-desk #partnertaxinvoice_form .invoice-items-table td:first-child {grid-column: 1/-1}
+  .partner-desk #partnertaxinvoice_form .invoice-items-table td:nth-child(2)::before {content: "수량"}
+  .partner-desk #partnertaxinvoice_form .invoice-items-table td:nth-child(3)::before {content: "단가(원)"}
+  .partner-desk #partnertaxinvoice_form .invoice-items-table td:nth-child(4) {align-self: center; font-weight: 650; overflow-wrap: anywhere}
+  .partner-desk #partnertaxinvoice_form .invoice-items-table td::before {display: block; margin-bottom: 3px; color: var(--pd-muted); font-size: 12px}
+  .partner-desk #partnertaxinvoice_form :is(.invoice-items-summary,.invoice-items-toolbar) {flex-wrap: wrap; gap: 7px; padding: 10px}
+  .partner-desk #partnertaxinvoice_form .invoice-section .form-row:not(.form-multiline) > div > .flex-container {grid-template-columns: minmax(0,1fr)}
+}
