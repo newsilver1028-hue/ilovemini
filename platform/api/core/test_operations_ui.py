@@ -43,6 +43,21 @@ class OperationsInterfaceTests(TestCase):
         self.client.force_login(self.customer)
         self.assertEqual(self.client.get(self.home).status_code, 302)
 
+    def test_screen_modes_are_available_at_login_and_in_the_toolbar(self):
+        login = self.client.get(reverse("admin:login"))
+        self.client.force_login(self.owner)
+        home = self.client.get(self.home)
+        users = self.client.get(reverse("admin:auth_user_changelist"))
+        for page in (login, home, users):
+            self.assertContains(page, 'aria-label="화면 모드"', count=1)
+            self.assertContains(page, 'operations_theme.js', count=1)
+            self.assertContains(page, 'operations_theme.css', count=1)
+            self.assertNotContains(page, 'admin/js/theme.js')
+            for mode in ("light", "dark", "auto"):
+                self.assertContains(page, f'data-mode="{mode}"', count=1)
+        self.assertNotContains(self.client.get(reverse("partner_admin:index")), "operations_theme.js")
+        self.assertNotContains(self.client.get(reverse("admin:auth_user_changelist"), {"_popup":"1"}), "operations_theme.js")
+
     def test_menu_contains_only_allowed_models_and_no_summary_for_staff(self):
         self.client.force_login(self.editor)
         page = self.client.get(self.home)

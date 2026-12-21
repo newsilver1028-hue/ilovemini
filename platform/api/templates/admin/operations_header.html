@@ -21,6 +21,7 @@
   {% endif %}
   <div class="pd-tools">
     {% if user.is_superuser %}<a class="pd-access" href="{% url 'partner_admin:index' %}">업체 관리자</a>{% endif %}
+    {% include "admin/operations_theme.html" %}
     {% if ops.access %}<a class="pd-tool" href="{{ ops.access.url }}?status__exact=pending" aria-label="업체 권한 승인 대기" title="업체 권한 승인 대기">{% include "core/desk/icon.html" with icon="bell" %}<span class="pd-ping" hidden></span></a>{% endif %}
     <details class="pd-popover">
       {% firstof user.get_short_name user.get_username as display_name %}
@@ -29,7 +30,6 @@
       </summary>
       <div class="pd-pop-content">
         <strong>{{ display_name }}</strong>
-        <div class="pd-theme"><span>화면 모드</span>{% include "admin/color_theme_toggle.html" %}</div>
         {% if user.has_usable_password %}<a href="{% url 'admin:password_change' %}">비밀번호 변경</a>{% endif %}
         {% if site_url %}<a href="{{ site_url }}">사이트 보기</a>{% endif %}
         <a href="https://ilovemini.co.kr/admin" target="_blank" rel="noopener noreferrer">사이트 관리자</a>

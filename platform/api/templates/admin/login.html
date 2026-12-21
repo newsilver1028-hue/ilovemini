@@ -1,10 +1,11 @@
 {% extends "admin/base.html" %}
 {% load i18n static %}
 {% block title %}{% if form.errors %}{% translate "Error:" %} {% endif %}앱 운영 관리자 로그인 · ILOVEMINI{% endblock %}
+{% block dark-mode-vars %}{% include "admin/operations_theme_head.html" %}{% endblock %}
 {% block extrastyle %}{{ block.super }}{{ form.media }}{% endblock %}
 {% block responsive %}
   {{ block.super }}
-  <link rel="stylesheet" href="{% static 'core/operations_login.css' %}?v=20261221-1">
+  <link rel="stylesheet" href="{% static 'core/operations_login.css' %}?v=20261221-2">
 {% endblock %}
 {% block bodyclass %}{{ block.super }} ops-access{% endblock %}
 {% block header %}{% endblock %}
@@ -20,7 +21,10 @@
       <span class="im-caption" lang="en">APP OPERATIONS</span>
     </div>
     <div class="im-main">
-      <span class="im-kicker" lang="en">APP ADMIN</span>
+      <div class="im-top">
+        <span class="im-kicker" lang="en">APP ADMIN</span>
+        {% include "admin/operations_theme.html" %}
+      </div>
       <h1 id="im-title">앱 운영 관리자</h1>
       <p>회원과 협력업체를 관리하려면 운영자 계정으로 로그인하세요.</p>
       <form class="im-form" action="{{ app_path }}" method="post" id="login-form">

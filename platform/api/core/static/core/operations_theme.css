@@ -1,0 +1,66 @@
+/* A permanent appearance control on the sign-in screen and the console bar. */
+.im-top {display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap}
+.im-modes {
+  --mode-bg:#eff2f6; --mode-ink:#526074; --mode-active:#191d26; --mode-chip:#fff;
+  --mode-stroke:#dce1e9; --mode-focus:#326bcb;
+  display:inline-flex; flex:none; align-items:center; padding:3px; gap:2px;
+  background:var(--mode-bg); border:1px solid var(--mode-stroke); border-radius:11px;
+}
+.im-modes[hidden] {display:none}
+.im-modes button[data-mode] {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap;
+  font:inherit; font-size:13px; font-weight:650; line-height:1.25; letter-spacing:-.015em;
+  color:var(--mode-ink); border:none; margin:0; padding:0 10px; min-width:38px; height:34px;
+  border-radius:7px; background:none; cursor:pointer; touch-action:manipulation;
+}
+.im-modes button[data-mode]:hover {color:var(--mode-active)}
+.im-modes button[aria-pressed="true"] {
+  color:var(--mode-active); background:var(--mode-chip); box-shadow:0 1px 4px #0e1d3426;
+}
+.im-modes button[data-mode]:focus-visible {outline:2px solid var(--mode-focus);outline-offset:1px;z-index:1}
+.im-modes svg {display:block; width:18px; height:18px; stroke:currentColor; stroke-width:1.85; fill:none; stroke-linecap:round;stroke-linejoin:round}
+.im-top .im-modes button[data-mode] {padding:0; width:39px}
+.im-top .im-modes button span {display:none}
+html[data-im-palette="dark"] .im-modes {
+  --mode-bg:#15191f; --mode-ink:#bcc7d6; --mode-active:#fff; --mode-chip:#404b5c;
+  --mode-stroke:#414a59; --mode-focus:#95bdff;
+}
+html[data-im-palette="dark"] .im-access {
+  color-scheme:dark; background:#14171c; color:#f4f6fa;
+  --im-dim:#bdc7d6; --im-stroke:#414958;
+}
+html[data-im-palette="dark"] .im-access .im-box {background:#20242c;box-shadow:0 22px 64px -24px #0009,0 0 0 1px #373e4b}
+html[data-im-palette="dark"] .im-access .im-kicker {color:#ff889c}
+html[data-im-palette="dark"] .im-access :is(.im-field label,a) {color:#e3e9f1}
+html[data-im-palette="dark"] .im-access .im-field input {color:#f4f6fa;background:#15191f;border-color:#566174}
+html[data-im-palette="dark"] .im-access .im-field input::placeholder {color:#adbace}
+html[data-im-palette="dark"] .im-access :is(.im-error,.errorlist) {background:#512330;color:#ffd0d8}
+html[data-im-palette="dark"] .im-access :is(a,input,button):focus-visible {outline-color:#95bdff}
+@media(max-width:1199px) {
+  .im-modes button[data-mode] {padding:0; width:39px}
+  .im-modes button span {display:none}
+}
+@media(max-width:720px) {
+  .im-modes button[data-mode] {height:38px}
+}
+@media(max-width:359px) {
+  .im-modes button[data-mode] {min-width:33px;width:33px}
+  .im-modes {gap:1px;padding:2px}
+}
+@media(forced-colors:active) {
+  .im-modes button[aria-pressed="true"] {outline:2px solid Highlight; outline-offset:-3px}
+}
+@media(max-width:369px) {
+  .ops-desk .pd-brand .pd-wordmark img {display:none}
+  .ops-desk .pd-tools {gap:0}
+}
+@media(max-width:935px) {
+  .ops-desk .pd-bar .pd-access {display:none}
+}
+@media(min-width:1024px) {
+  .ops-desk .pd-identity b {max-width:8em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+}
+html[data-im-palette="dark"] .ops-row .pd-badge {color:#dae1ed;background:#343c49}
+html[data-im-palette="dark"] .ops-row .pd-booking {color:#ffb1c0;background:#502535}
+html[data-im-palette="dark"] .ops-row .pd-waiting_approval {color:#ffda99;background:#49371f}
+html[data-im-palette="dark"] .ops-row .pd-in_progress {color:#b6d1ff;background:#263c5e}
