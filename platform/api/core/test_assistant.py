@@ -433,6 +433,21 @@ class AssistantTest(TestCase):
         self.assertFalse(free["charged"])
         self.assertEqual(self.remote.call_count, len(questions))
 
+    def test_full_length_korean_symptom_fits_with_vehicle_after_history(self):
+        car = Vehicle.objects.create(
+            model_name="MINI 컨트리맨", generation="F60 3세대", model_year=2022,
+        )
+        VehicleOwnership.objects.create(vehicle=car, user=self.user)
+        previous = self.ask("비 온 뒤 바닥이 젖어요", vehicle_id=car.id).json()
+        question = ("트렁크누수로왼쪽바닥에물이고여요" * 40)[:500]
+        reply = self.ask(question, context=previous["context"], vehicle_id=car.id).json()
+        self.assertEqual(reply["kind"], "ai")
+        messages = self.remote.call_args.args[0]
+        content = json.loads(messages[-1]["content"])
+        self.assertEqual(content["question"], question)
+        self.assertIn("F60", content["vehicle"])
+        self.assertLessEqual(sum(len(m["content"].encode()) for m in messages), 2700)
+
     def test_followup_uses_previous_question_and_real_member_vehicle_only(self):
         car = Vehicle.objects.create(
             model_name="MINI 쿠퍼", generation="F56", model_year=2022,
