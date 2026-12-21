@@ -35,13 +35,15 @@ def app_content_image(request, pk):
     return _image_response(item.image_data, item.image_content_type)
 
 
-def season_banner_image(request, pk):
+def season_banner_image(request, pk, wide=False):
     now = timezone.now()
     banner = get_object_or_404(
         SeasonBanner.objects.filter(is_active=True, starts_at__lte=now)
         .filter(Q(ends_at__isnull=True) | Q(ends_at__gt=now)),
         pk=pk,
     )
+    if wide:
+        return _image_response(banner.wide_image_data, banner.wide_image_content_type)
     return _image_response(banner.image_data, banner.image_content_type)
 
 

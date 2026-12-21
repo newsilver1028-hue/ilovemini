@@ -64,6 +64,7 @@ urlpatterns = [
     path("api/app/content/", AppContentView.as_view(), name="app_content"),
     path("api/media/app-content/<int:pk>/", app_content_image, name="app_content_image"),
     path("api/media/season-banner/<int:pk>/", season_banner_image, name="season_banner_image"),
+    path("api/media/season-banner/<int:pk>/wide/", season_banner_image, {"wide": True}, name="season_banner_wide"),
     path("api/media/partners/<int:pk>/<str:image_kind>/", partner_image, name="partner_uploaded_image"),
     path("api/app/sync/", AppSyncView.as_view(), name="app_sync"),
     path("api/points/history/", MemberPointHistoryView.as_view(), name="member_point_history"),

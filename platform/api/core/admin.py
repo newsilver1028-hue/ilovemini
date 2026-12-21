@@ -1,4 +1,6 @@
 from datetime import date, datetime, time, timedelta
+from io import BytesIO
+from PIL import Image
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.template.response import TemplateResponse
 from django.http import HttpResponseRedirect
@@ -20,6 +22,7 @@ from django.utils import timezone
 from .operations_metrics import BookingAttentionFilter, ShopSegment, PROFILE_FIELDS, broken_orders
 from .access_decisions import AccessDecisionForm, approval_error
 from .member_display import member_nickname, member_label, MemberAutocompleteView, MemberAutocompleteSelect
+from .media_views import uploaded_image_url
 
 from .models import (
     LedgerEntry, Notice, Offer, Partner, PartnerImage, PartnerReview, PartnerStaff, PartnerAccessRequest, PushDevice, Reminder, Vehicle, VehiclePlateHistory,
@@ -1457,11 +1460,42 @@ User._meta.verbose_name_plural = "가입 회원 목록"
 User._meta.get_field("id").verbose_name = "회원 번호"
 Group._meta.get_field("id").verbose_name = "번호"
 
+LAUNCH_ART_SIZE = (1320, 2868)
+LAUNCH_WIDE_SIZE = (2868, 1434)
+
+
+def _launch_spec(size):
+    return f"권장 {size[0]}×{size[1]}px"
+
+
+def _launch_dimensions(data):
+    try:
+        with Image.open(BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as image:
+            # Report rotated phone photos in their displayed orientation.
+            if image.getexif().get(274) in (5, 6, 7, 8):
+                return image.height, image.width
+            return image.size
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
+def _launch_upload(label, size):
+    return forms.FileField(
+        label=label, required=False,
+        help_text=f"{_launch_spec(size)}. PNG·JPEG·WebP, 파일당 최대 5MB.",
+        widget=forms.ClearableFileInput(attrs={
+            "accept": "image/png,image/jpeg,image/webp",
+            "data-launch-width": size[0],
+            "data-launch-height": size[1],
+        }),
+    )
+
+
 class SeasonBannerAdminForm(forms.ModelForm):
-    image_upload = forms.FileField(label="배너 이미지 파일", required=False,
-        help_text="권장 1080×1920px(9:16 세로형), PNG·JPEG·WebP, 최대 5MB. 첨부 파일은 공개 HTTPS 주소보다 우선 표시됩니다.",
-        widget=forms.ClearableFileInput(attrs={"accept": "image/png,image/jpeg,image/webp"}))
-    clear_image_upload = forms.BooleanField(label="첨부한 이미지 제거", required=False)
+    image_upload = _launch_upload("세로 배너 이미지 파일", LAUNCH_ART_SIZE)
+    wide_image_upload = _launch_upload("반응형 공용 이미지 파일", LAUNCH_WIDE_SIZE)
+    clear_image_upload = forms.BooleanField(label="기존 세로 이미지 제거", required=False)
+    clear_wide_image_upload = forms.BooleanField(label="기존 공용 이미지 제거", required=False)
 
     class Meta:
         model = SeasonBanner
@@ -1470,14 +1504,42 @@ class SeasonBannerAdminForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["image_url"].help_text = (
-            "앱 시작 시즌 배너용 권장 1080×1920px(9:16 세로형). "
-            "제목·중요 문구는 가장자리에서 10% 안쪽에 배치하세요. 공개 HTTPS 이미지 주소를 입력하거나 아래에서 파일을 첨부하세요."
+            f"세로 이미지 {_launch_spec(LAUNCH_ART_SIZE)}. 공개 HTTPS 이미지 주소를 사용할 수 있습니다. "
+            "세로 파일을 첨부하면 주소보다 우선합니다."
         )
+        obj = self.instance
+        now = timezone.now()
+        if obj.pk and obj.is_active and obj.starts_at <= now and (not obj.ends_at or now < obj.ends_at):
+            for name, route, data in (
+                ("image_upload", "season_banner_image", obj.image_data),
+                ("wide_image_upload", "season_banner_wide", obj.wide_image_data),
+            ):
+                if data:
+                    path = reverse(route, args=[obj.pk])
+                    self.fields[name].widget.attrs["data-launch-current"] = uploaded_image_url(None, path, data)
 
     def clean(self):
         cleaned = super().clean()
-        _apply_admin_image_upload(self, cleaned, "image_upload", "image_data", "image_content_type", "clear_image_upload")
+        for prefix in ("", "wide_"):
+            upload = prefix + "image_upload"
+            data = prefix + "image_data"
+            _apply_admin_image_upload(
+                self, cleaned, upload, data, prefix + "image_content_type", "clear_" + upload,
+            )
+            if cleaned.get(upload) and not self.has_error("clear_" + upload):
+                if not _launch_dimensions(getattr(self.instance, data)):
+                    self.add_error(upload, "크기를 읽을 수 없습니다. 정상적인 PNG, JPEG, WebP 파일을 선택해 주세요.")
         return cleaned
+
+
+def _launch_file_status(data, target):
+    if not data:
+        return "첨부 이미지 없음"
+    size = _launch_dimensions(data)
+    if not size:
+        return "파일 크기를 읽을 수 없습니다. 원본을 확인해 주세요."
+    note = "권장 규격과 일치" if size == target else _launch_spec(target)
+    return f"첨부 파일 {size[0]}×{size[1]}px · {note}"
 
 
 @admin.register(SeasonBanner)
@@ -1490,14 +1552,39 @@ class SeasonBannerAdmin(AdminCalendarMixin, admin.ModelAdmin):
     date_hierarchy = "starts_at"
     save_on_top = True
     fieldsets = (
-        ("배너 내용", {"fields": ("title", "subtitle", "asset_key", "uploaded_image_status", "image_url", "image_upload", "clear_image_upload")}),
+        ("배너 내용", {"fields": ("title", "subtitle", "asset_key")}),
+        ("반응형 공용 · 휴대폰과 펼친 폴드", {
+            "description": (
+                f"{_launch_spec(LAUNCH_WIDE_SIZE)} (2:1). 한 장만 제작하면 여기에 등록하세요. "
+                "좌우는 배경으로 채우고, 차량·글자·로고는 중앙 가로 18% (516px)와 세로 60% 안에 배치하세요. "
+                "앱이 화면 비율에 맞춰 중앙부터 보여줍니다. 기존 세로 파일이나 주소가 있으면 일반폰에는 그 이미지가 나옵니다."
+            ),
+            "fields": ("wide_image_status", "wide_image_upload", "clear_wide_image_upload"),
+        }),
+        ("세로 전체 화면 · 일반폰과 접은 폴드", {
+            "description": (
+                f"{_launch_spec(LAUNCH_ART_SIZE)}. 배경은 네 모서리까지 채우고 위 15%, 아래 10%, 좌우 8%에는 "
+                "중요한 글자나 로고를 넣지 마세요. 상단에 건너뛰기 버튼이 표시됩니다. "
+                "두 파일을 함께 등록하면 화면에 맞춰 전환됩니다. 행사 교체 시 이전 파일도 교체하거나 제거하세요."
+            ),
+            "fields": ("uploaded_image_status", "image_url", "image_upload", "clear_image_upload"),
+        }),
         ("노출 일정", {"fields": ("is_active", "starts_at", "ends_at", "duration_seconds", "priority")}),
     )
-    readonly_fields = ("uploaded_image_status",)
+    readonly_fields = ("uploaded_image_status", "wide_image_status")
 
-    @admin.display(description="첨부 상태")
+    class Media:
+        js = ("core/season_banner.js",)
+        css = {"all": ("core/season_banner.css",)}
+
+    @admin.display(description="세로 첨부 상태")
     def uploaded_image_status(self, obj):
-        return "이미지 파일 첨부됨 · 새 파일을 선택하면 교체됩니다." if obj and obj.image_data else "첨부 이미지 없음"
+        return _launch_file_status(obj and obj.image_data, LAUNCH_ART_SIZE)
+
+    @admin.display(description="공용 첨부 상태")
+    def wide_image_status(self, obj):
+        return _launch_file_status(obj and obj.wide_image_data, LAUNCH_WIDE_SIZE)
+
 
 class AppContentAdminForm(forms.ModelForm):
     image_upload = forms.FileField(label="이미지 파일 첨부", required=False,

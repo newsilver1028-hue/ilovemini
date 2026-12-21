@@ -11,6 +11,8 @@ class SeasonBanner(models.Model):
     image_url = models.URLField("배너 이미지 주소", max_length=2048, blank=True, help_text="공개 HTTPS 이미지 주소. 비워두면 선택한 내장 배너를 사용하며, 내장 배너도 없으면 브랜드 안내만 표시합니다.")
     image_data = models.BinaryField(null=True, blank=True, editable=False)
     image_content_type = models.CharField(max_length=32, blank=True, editable=False)
+    wide_image_data = models.BinaryField(null=True, blank=True, editable=False)
+    wide_image_content_type = models.CharField(max_length=32, null=True, blank=True, editable=False)
     is_active = models.BooleanField("노출 활성화", default=False)
     starts_at = models.DateTimeField("노출 시작", default=timezone.now)
     ends_at = models.DateTimeField("노출 종료", null=True, blank=True)
