@@ -85,13 +85,13 @@
       status.setAttribute("role", "status");
       (input.closest(".form-row") || input.parentElement).append(status);
       let revision = 0;
-      let localURL;
+      let reader;
       function refresh() {
         const current = ++revision;
         sources.delete(input);
         render();
-        if (localURL) URL.revokeObjectURL(localURL);
-        localURL = null;
+        if (reader && reader.readyState === FileReader.LOADING) reader.abort();
+        reader = null;
         const file = input.files[0];
         const saved = input.dataset.launchCurrent;
         status.textContent = "";
@@ -126,8 +126,26 @@
         source.onerror = () => {
           if (current === revision) warn("이미지를 읽을 수 없습니다. 파일을 확인하세요.");
         };
-        if (file) localURL = URL.createObjectURL(file);
-        source.src = localURL || saved;
+        if (!file) {
+          source.src = saved;
+          return;
+        }
+        // Admin CSP permits only same-origin images and data: URLs. Keep
+        // the preview in this browser and limit the type to raster artwork.
+        reader = new FileReader();
+        reader.onload = event => {
+          if (current !== revision) return;
+          const url = event.target.result;
+          if (typeof url !== "string" || !/^data:image\/(?:png|jpeg|webp);base64,/i.test(url)) {
+            warn("PNG, JPEG, WebP 이미지 파일을 선택하세요.");
+            return;
+          }
+          source.src = url;
+        };
+        reader.onerror = () => {
+          if (current === revision) warn("이미지 파일을 읽을 수 없습니다. 파일을 다시 선택하세요.");
+        };
+        reader.readAsDataURL(file);
       }
       input.addEventListener("change", refresh);
       clear?.addEventListener("change", refresh);
