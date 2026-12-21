@@ -160,7 +160,8 @@ class EstimateAdmin(PhaseOneAdmin):
             return "—"
         order = getattr(booking, "work_order", None)
         if order and order.partner_id == booking.partner_id:
-            url = reverse(f"{self.admin_site.name}:core_partnerworkorder_change", args=[order.pk])
+            # Both estimate lists use the workshop site for permission-checked order details.
+            url = reverse("partner_admin:core_partnerworkorder_change", args=[order.pk])
             return format_html('<a class="button" href="{}">작업지시 열기</a>', url)
         if booking.status in (PartnerBooking.Status.REQUESTED, PartnerBooking.Status.CONFIRMED) and obj.status not in ("declined", "superseded"):
             return format_html('<button type="submit" class="button" name="convert_estimate" value="{}">작업지시로 전환</button>', obj.pk)
@@ -217,7 +218,7 @@ class EstimateAdmin(PhaseOneAdmin):
                 self.message_user(request, "차량 정보와 견적 항목을 작업지시로 옮겼습니다.", messages.SUCCESS)
             else:
                 self.message_user(request, "이 예약에 연결된 기존 작업지시를 열었습니다.", messages.INFO)
-        return redirect(reverse(f"{self.admin_site.name}:core_partnerworkorder_change", args=[order.pk]))
+        return redirect(reverse("partner_admin:core_partnerworkorder_change", args=[order.pk]))
 
     @admin.display(description='견적서 출력')
     def print_document(self, obj):

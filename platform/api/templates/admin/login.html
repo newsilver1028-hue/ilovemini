@@ -1,73 +1,48 @@
-{% extends "admin/base_site.html" %}
+{% extends "admin/base.html" %}
 {% load i18n static %}
-
-{% block title %}{% if form.errors %}{% translate "Error:" %} {% endif %}{{ block.super }}{% endblock %}
-{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static "admin/css/login.css" %}">
-{{ form.media }}
+{% block title %}{% if form.errors %}{% translate "Error:" %} {% endif %}앱 운영 관리자 로그인 · ILOVEMINI{% endblock %}
+{% block extrastyle %}{{ block.super }}{{ form.media }}{% endblock %}
+{% block responsive %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'core/operations_login.css' %}?v=20261221-1">
 {% endblock %}
-
-{% block bodyclass %}{{ block.super }} login{% endblock %}
-
-{% block usertools %}{% endblock %}
-
-{% block nav-global %}{% endblock %}
-
+{% block bodyclass %}{{ block.super }} ops-access{% endblock %}
+{% block header %}{% endblock %}
 {% block nav-sidebar %}{% endblock %}
-
-{% block content_title %}{% endblock %}
-
 {% block nav-breadcrumbs %}{% endblock %}
-
+{% block content_title %}{% endblock %}
 {% block content %}
-{% if form.errors and not form.non_field_errors %}
-<p class="errornote">
-{% blocktranslate count counter=form.errors.items|length %}Please correct the error below.{% plural %}Please correct the errors below.{% endblocktranslate %}
-</p>
-{% endif %}
-
-{% if form.non_field_errors %}
-{% for error in form.non_field_errors %}
-<p class="errornote">
-    {{ error }}
-</p>
-{% endfor %}
-{% endif %}
-
-<div id="content-main">
-
-{% if user.is_authenticated %}
-<p class="errornote">
-{% blocktranslate trimmed %}
-    You are authenticated as {{ username }}, but are not authorized to
-    access this page. Would you like to login to a different account?
-{% endblocktranslate %}
-</p>
-{% endif %}
-
-<form action="{{ app_path }}" method="post" id="login-form">{% csrf_token %}
-  <div class="form-row">
-    {{ form.username.errors }}
-    {{ form.username.label_tag }} {{ form.username }}
+<section class="im-access" aria-labelledby="im-title">
+  <div class="im-box">
+    <div class="im-scene">
+      <div class="im-brand"><img src="{% static 'core/partner-mark.png' %}" alt="" width="42" height="44"><b>ILOVEMINI</b></div>
+      <div class="im-vehicle" aria-hidden="true"><img width="1024" height="574" src="{% static 'core/operations-mini.webp' %}" alt=""></div>
+      <span class="im-caption" lang="en">APP OPERATIONS</span>
+    </div>
+    <div class="im-main">
+      <span class="im-kicker" lang="en">APP ADMIN</span>
+      <h1 id="im-title">앱 운영 관리자</h1>
+      <p>회원과 협력업체를 관리하려면 운영자 계정으로 로그인하세요.</p>
+      <form class="im-form" action="{{ app_path }}" method="post" id="login-form">
+        {% csrf_token %}
+        <input type="hidden" name="next" value="{{ next }}">
+        {% if user.is_authenticated %}<p class="im-error" role="alert">현재 계정으로는 접근할 수 없습니다. 권한이 있는 계정으로 다시 로그인하세요.</p>{% endif %}
+        {% for error in form.non_field_errors %}<p class="im-error" role="alert">{{ error }}</p>{% endfor %}
+        <div class="im-field">
+          <label for="{{ form.username.id_for_label }}">아이디</label>
+          {{ form.username }}{{ form.username.errors }}
+        </div>
+        <div class="im-field">
+          <label for="{{ form.password.id_for_label }}">비밀번호</label>
+          {{ form.password }}{{ form.password.errors }}
+        </div>
+        {% url 'admin_password_reset' as password_reset_url %}
+        {% if password_reset_url %}<a href="{{ password_reset_url }}">{% translate 'Forgotten your login credentials?' %}</a>{% endif %}
+        <button class="im-submit" type="submit">로그인</button>
+      </form>
+      <div class="im-other"><span>협력업체 담당자이신가요?</span><a href="{% url 'partner_admin:login' %}"><span class="im-naver" aria-hidden="true">N</span>협력업체 네이버 로그인</a></div>
+    </div>
   </div>
-  <div class="form-row">
-    {{ form.password.errors }}
-    {{ form.password.label_tag }} {{ form.password }}
-    <input type="hidden" name="next" value="{{ next }}">
-  </div>
-  {% url 'admin_password_reset' as password_reset_url %}
-  {% if password_reset_url %}
-  <div class="password-reset-link">
-    <a href="{{ password_reset_url }}">{% translate 'Forgotten your login credentials?' %}</a>
-  </div>
-  {% endif %}
-  <div class="submit-row">
-    <input type="submit" value="{% translate 'Log in' %}">
-  </div>
-</form>
-
-<hr style="margin: 1.5rem 0">
-<p>협력업체 담당자이신가요?</p>
-<p><a class="button" href="{% url 'partner_admin:login' %}">협력업체 네이버 로그인</a></p>
-
-</div>
+</section>
 {% endblock %}
+{% block footer %}{% endblock %}

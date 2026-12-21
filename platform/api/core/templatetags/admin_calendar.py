@@ -140,6 +140,10 @@ def mini_admin_calendar(context, cl):
 
     return {
         "show_calendar": True,
+        "calendar_open": remove[1] in params and remove[2] not in params,
+        "calendar_filtered": any(key in params for key in remove),
+        "calendar_day": params.get(remove[2], ""),
+        "calendar_clear_url": cl.get_query_string({}, remove),
         "calendar_month": month_start,
         "calendar_has_records": bool(counts_by_day),
         "calendar_weeks": weeks,

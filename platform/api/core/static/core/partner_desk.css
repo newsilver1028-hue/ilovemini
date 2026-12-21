@@ -1,4 +1,4 @@
-/* Authenticated partner desk only. Login, staff admin, popups and documents stay native. */
+/* Shared signed-in desk. Login, popups and documents use separate layouts. */
 body.partner-desk {
   --pd-ink: #191d26;
   --pd-muted: #5c6678;

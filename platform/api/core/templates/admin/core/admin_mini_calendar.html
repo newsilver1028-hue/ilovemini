@@ -1,4 +1,6 @@
 {% if show_calendar %}
+<details class="ops-calendar"{% if calendar_open %} open{% endif %}>
+  <summary>날짜별 조회 <span>{{ calendar_month|date:"Y년 n월" }}{% if calendar_day %} {{ calendar_day }}일{% endif %}</span>{% if calendar_filtered %} <b>적용 중</b>{% endif %}</summary>
 <section class="partner-calendar partner-calendar--mini admin-mini-calendar" aria-label="날짜별 {{ calendar_field_label }} 미니 캘린더">
   <div class="partner-calendar-heading">
     <div>
@@ -7,16 +9,22 @@
       <p class="partner-calendar-description">{% if calendar_has_records %}날짜를 누르면 해당 날짜의 기록을 확인할 수 있습니다.{% else %}{{ calendar_month|date:"n월" }} 달력에 표시할 기록이 없습니다.{% endif %}</p>
     </div>
     <nav class="partner-calendar-nav" aria-label="월 이동">
+      {% if calendar_filtered %}<a class="partner-calendar-today" href="{{ calendar_clear_url }}">전체 기간</a>{% endif %}
       <a href="{{ calendar_prev_url }}" aria-label="이전 달">‹</a>
       <a href="{{ calendar_today_url }}" class="partner-calendar-today">이번 달</a>
       <a href="{{ calendar_next_url }}" aria-label="다음 달">›</a>
     </nav>
   </div>
-  <div class="partner-calendar-grid" role="grid">
-    {% for weekday in calendar_weekdays %}<div class="partner-weekday">{{ weekday }}</div>{% endfor %}
-    {% for week in calendar_weeks %}{% for cell in week %}
-      <a class="partner-day-cell admin-mini-calendar-day{% if not cell.in_month %} is-outside{% endif %}{% if cell.is_today %} is-today{% endif %}{% if cell.count %} has-events{% endif %}" href="{{ cell.url }}" role="gridcell" aria-label="{{ cell.date|date:'Y년 n월 j일' }} {{ cell.count }}건{% if cell.points %}, {{ cell.points.earned_display }}, {{ cell.points.spent_display }}{% endif %}">
-        <time class="partner-day-number" datetime="{{ cell.date|date:'Y-m-d' }}">{{ cell.date|date:"j" }}<span>{{ cell.date|date:"n월 j일" }}</span></time>
+  <div class="partner-calendar-grid" role="grid" aria-label="날짜별 기록">
+    <div class="ops-week" role="row">
+      {% for weekday in calendar_weekdays %}<div class="partner-weekday" role="columnheader">{{ weekday }}</div>{% endfor %}
+    </div>
+    {% for week in calendar_weeks %}
+    <div class="ops-week" role="row">
+      {% for cell in week %}
+      <div role="gridcell" title="{{ cell.date|date:'Y년 n월 j일' }} {{ cell.count }}건{% if cell.points %}, {{ cell.points.earned_display }}, {{ cell.points.spent_display }}{% endif %}">
+      <a class="partner-day-cell admin-mini-calendar-day{% if not cell.in_month %} is-outside{% endif %}{% if cell.is_today %} is-today{% endif %}{% if cell.count %} has-events{% endif %}" href="{{ cell.url }}">
+        <time class="partner-day-number" datetime="{{ cell.date|date:'Y-m-d' }}"><span class="ops-sr">{{ cell.date|date:"Y년 n월" }} </span>{{ cell.date|date:"j" }}<span class="ops-sr">일</span></time>
         {% if cell.points %}
           {% if cell.points.earned %}<span class="admin-mini-calendar-count">{{ cell.points.earned_display }}</span>{% endif %}
           {% if cell.points.spent %}<span class="admin-mini-calendar-count">{{ cell.points.spent_display }}</span>{% endif %}
@@ -27,7 +35,11 @@
           {% if cell.bookings.rejected %}<span class="admin-mini-calendar-count">거절 {{ cell.bookings.rejected }}건</span>{% endif %}
         {% elif cell.count %}<span class="admin-mini-calendar-count">{{ cell.count }}건</span>{% endif %}
       </a>
-    {% endfor %}{% endfor %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endfor %}
   </div>
 </section>
+</details>
 {% endif %}

@@ -1,8 +1,8 @@
 <div class="pd-rail">
-  <nav class="pd-nav" id="pd-navigation" aria-label="업체 업무">
+  <nav class="pd-nav" id="pd-navigation" aria-label="{% if ops %}운영 메뉴{% else %}업체 업무{% endif %}">
     <div class="pd-nav-top">
-      <a href="{% url 'partner_admin:index' %}" class="pd-nav-home"{% if partner_menu.home %} aria-current="page"{% endif %}>
-        {% include "core/desk/icon.html" with icon="grid" %}오늘의 업무
+      <a href="{% if ops %}{% url 'admin:index' %}{% else %}{% url 'partner_admin:index' %}{% endif %}" class="pd-nav-home"{% if menu.home %} aria-current="page"{% endif %}>
+        {% include "core/desk/icon.html" with icon="grid" %}{% if ops %}운영 현황{% else %}오늘의 업무{% endif %}
       </a>
       <a class="pd-tool pd-nav-close" href="#pd-bar" aria-label="메뉴 닫기">{% include "core/desk/icon.html" with icon="close" %}</a>
     </div>
@@ -11,7 +11,7 @@
       <input id="pd-menu-query" type="search" autocomplete="off" placeholder="메뉴 찾기">
       <span role="status" hidden>일치하는 메뉴가 없습니다.</span>
     </div>
-    {% for group in partner_menu.groups %}
+    {% for group in menu.groups %}
       {% ifchanged group.section %}<div class="pd-nav-section{% if group.section == '설정' %} pd-nav-foot{% endif %}">{{ group.section }}</div>{% endifchanged %}
       <div class="pd-nav-set{% if group.active %} is-active{% endif %}">
         <div class="pd-nav-main">
@@ -30,6 +30,11 @@
         </div>
       </div>
     {% endfor %}
+    {% if ops %}
+      {% if user.is_superuser %}<a class="pd-nav-help" href="{% url 'partner_admin:index' %}">{% include "core/desk/icon.html" with icon="tool" %}업체 관리자</a>{% endif %}
+      <a class="pd-nav-help" href="https://ilovemini.co.kr/admin" target="_blank" rel="noopener noreferrer">{% include "core/desk/icon.html" with icon="grid" %}사이트 관리자</a>
+    {% else %}
     <a class="pd-nav-help" href="{% url 'partner_admin:index' %}#pd-help">{% include "core/desk/icon.html" with icon="help" %}이용 안내</a>
+    {% endif %}
   </nav>
 </div>

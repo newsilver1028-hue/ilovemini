@@ -1,120 +1,39 @@
-{% extends "admin/index.html" %}
-{% load i18n admin_groups operations %}
-
+{% extends "admin/base_site.html" %}
+{% load admin_groups operations %}
+{% block title %}운영 현황 · ILOVEMINI 앱 운영 관리자{% endblock %}
 {% block content_title %}{% endblock %}
-
 {% block content %}
-<div id="content-main">
-<main class="mini-dashboard" aria-labelledby="mini-dashboard-title">
-  <header class="mini-dashboard-hero">
-    <div class="mini-dashboard-hero-copy">
-      <span class="mini-dashboard-kicker"><span aria-hidden="true"></span> ILOVEMINI 운영 센터</span>
-      <h1 id="mini-dashboard-title">운영 업무를 한눈에</h1>
-      <p>업체·회원·차량·콘텐츠를 업무별로 정리했습니다. 필요한 메뉴는 검색으로 바로 찾을 수 있어요.</p>
+{% operations_menu as ops %}
+<div class="pd-home ops-home">
+  <div class="pd-intro">
+    <div>
+      <time datetime="{% now 'Y-m-d' %}">{% now "n월 j일 l" %}</time>
+      <h1 id="ops-title">운영 현황</h1>
     </div>
-    <div class="mini-dashboard-hero-mark" aria-hidden="true">MINI</div>
-  </header>
-
-  {% operations_summary %}
-
-  <section class="mini-policy-shortcuts" aria-label="운영 정책 페이지">
-    <a href="{% url 'privacy_policy' %}" target="_blank" rel="noopener"><strong>개인정보 처리방침</strong><span>회원 개인정보 처리 기준 확인 <b aria-hidden="true">↗</b></span></a>
-    <a href="{% url 'terms_of_service' %}" target="_blank" rel="noopener"><strong>이용약관</strong><span>서비스 이용 기준 확인 <b aria-hidden="true">↗</b></span></a>
-  </section>
-
-  <section class="mini-menu-finder" aria-label="관리 메뉴 찾기">
-    <label class="mini-menu-search">
-      <span class="mini-search-icon" aria-hidden="true">⌕</span>
-      <input id="mini-admin-search" type="search" autocomplete="off" placeholder="관리 메뉴 검색 (예: 업체 사진, 회원, 공지)" aria-label="관리 메뉴 검색">
-      <kbd>/</kbd>
-    </label>
-    <p id="mini-admin-search-status" class="mini-search-status" aria-live="polite">메뉴 이름을 검색하거나 아래 업무별 메뉴를 선택하세요.</p>
-  </section>
-
-  <nav class="mini-category-nav" aria-label="업무별 바로가기">
-    {% for group in app_list|admin_groups %}
-      <a href="#admin-{{ forloop.counter }}"><span aria-hidden="true">{{ forloop.counter|stringformat:"02d" }}</span>{{ group.title }}</a>
-    {% endfor %}
-  </nav>
-
-  <div class="mini-category-grid" id="mini-admin-groups">
-    {% for group in app_list|admin_groups %}
-      <section class="mini-category" id="admin-{{ forloop.counter }}" aria-labelledby="heading-{{ forloop.counter }}">
-        <header class="mini-category-heading">
-          <span class="mini-category-index" aria-hidden="true">{{ forloop.counter|stringformat:"02d" }}</span>
-          <div>
-            <h2 id="heading-{{ forloop.counter }}">{{ group.title }}</h2>
-            <p>{{ group.description }}</p>
-          </div>
-          <span class="mini-category-count">{{ group.models|length }}개</span>
-        </header>
-        <ul class="mini-menu-list">
-          {% for model in group.models %}
-            <li class="mini-menu-item">
-              <a class="mini-menu-link" href="{{ model.admin_url }}">
-                <span>{% if model.object_name == 'PartnerReview' %}업체 리뷰{% else %}{{ model.name }}{% endif %}</span>
-                <span class="mini-menu-arrow" aria-hidden="true">›</span>
-              </a>
-              {% if model.add_url %}<a class="mini-menu-add" href="{{ model.add_url }}" aria-label="{{ model.name }} 새로 등록">새로 등록</a>{% endif %}
-            </li>
-          {% endfor %}
-        </ul>
+    <div class="pd-actions">
+      {% if ops.members %}<a class="pd-button" href="{{ ops.members.url }}">{% include "core/desk/icon.html" with icon="user" %}회원 관리</a>{% endif %}
+      {% if ops.access %}<a class="pd-button pd-primary" href="{{ ops.access.url }}?status__exact=pending">{% include "core/desk/icon.html" with icon="inbox" %}업체 승인</a>{% endif %}
+    </div>
+  </div>
+  {% if user.is_superuser %}
+    {% operations_summary %}
+  {% else %}
+    <div class="ops-groups">
+    {% for group in ops.groups %}
+      <section class="pd-card pd-summary">
+        <div class="pd-heading"><h2>{{ group.title }}</h2>{% include "core/desk/icon.html" with icon=group.icon %}</div>
+        {% for link in group.links %}
+          <div class="ops-line"><a href="{{ link.url }}">{{ link.title }}</a>{% if link.add %}<a class="pd-text" href="{{ link.add }}" aria-label="{{ link.title }} 추가">{% include "core/desk/icon.html" with icon="plus" %}추가</a>{% endif %}</div>
+        {% endfor %}
       </section>
     {% empty %}
-      <p class="mini-empty-state">사용할 수 있는 관리 메뉴가 없습니다.</p>
+      <div class="pd-card ops-empty">사용할 수 있는 관리 메뉴가 없습니다. 운영자에게 권한을 요청하세요.</div>
     {% endfor %}
-  </div>
-  <p id="mini-admin-empty" class="mini-empty-state" hidden>검색 결과가 없습니다. 다른 단어로 찾아보세요.</p>
-</main>
-
-<script>
-  (() => {
-    const input = document.getElementById('mini-admin-search');
-    const sections = [...document.querySelectorAll('.mini-category')];
-    const status = document.getElementById('mini-admin-search-status');
-    const empty = document.getElementById('mini-admin-empty');
-    const nav = document.querySelector('.mini-category-nav');
-    if (!input) return;
-
-    const filterMenus = () => {
-      const query = input.value.trim().toLocaleLowerCase();
-      const words = query.split(/\s+/).filter(Boolean);
-      let visibleCount = 0;
-      sections.forEach((section) => {
-        const items = [...section.querySelectorAll('.mini-menu-item')];
-        let sectionCount = 0;
-        items.forEach((item) => {
-          const label = (item.querySelector('.mini-menu-link').textContent + ' ' + section.querySelector('h2').textContent).toLocaleLowerCase().replace(/\s+/g, '');
-          const matches = words.every(word => label.includes(word));
-          item.hidden = !matches;
-          if (matches) sectionCount += 1;
-        });
-        section.hidden = sectionCount === 0;
-        visibleCount += sectionCount;
-      });
-      const searching = query.length > 0;
-      nav.hidden = searching;
-      empty.hidden = !searching || visibleCount > 0;
-      status.textContent = searching
-        ? `${visibleCount}개 메뉴를 찾았습니다.`
-        : '메뉴 이름을 검색하거나 아래 업무별 메뉴를 선택하세요.';
-    };
-
-    input.addEventListener('input', filterMenus);
-    document.addEventListener('keydown', (event) => {
-      if (event.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
-        event.preventDefault();
-        input.focus();
-      }
-      if (event.key === 'Escape' && document.activeElement === input) {
-        input.value = '';
-        filterMenus();
-        input.blur();
-      }
-    });
-  })();
-</script>
+    </div>
+  {% endif %}
+  <nav class="ops-policy" aria-label="운영 정책 페이지">
+    <a href="{% url 'privacy_policy' %}" target="_blank" rel="noopener">개인정보 처리방침</a>
+    <a href="{% url 'terms_of_service' %}" target="_blank" rel="noopener">이용약관</a>
+  </nav>
 </div>
 {% endblock %}
-
-{% block sidebar %}{% endblock %}

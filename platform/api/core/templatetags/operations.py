@@ -4,7 +4,7 @@ from django.db.models import Count, F, Q, Sum
 from django.utils import timezone
 from core.models import PartnerBooking, LedgerEntry, PointTransaction
 
-from core.models import OilOrder, Partner, PartnerAccessRequest, PartnerPackageSettlement
+from core.models import OilOrder, Partner, PartnerPackageSettlement
 from core.operations_metrics import balances, shop_segment, broken_orders
 
 register = template.Library()
@@ -25,9 +25,12 @@ def operations_summary(context):
         earned=Sum("points_delta", filter=Q(points_delta__gt=0), default=0),
         spent=Sum("points_delta", filter=Q(points_delta__lt=0), default=0),
     )
+    inbox = counts(shops.filter(is_active=True).values("pk"), True)
     return {
-        "request": context["request"], "counts": counts(shops.filter(is_active=True).values("pk"), True),
-        "pending_access": PartnerAccessRequest.objects.filter(status="pending").count(),
+        "request": context["request"], "counts": inbox,
+        "pending_access": inbox["applications"],
+        "booking_total": sum(status_counts.values()),
+        "schedule": bookings.select_related("partner", "vehicle").order_by("scheduled_at", "pk")[:4],
         "inactive_bookings": PartnerBooking.objects.filter(
             partner__is_active=False, status__in=("requested", "confirmed")).count(),
         "broken": broken_orders(OilOrder.objects.all()).count(),
@@ -36,7 +39,7 @@ def operations_summary(context):
             booking__oil_order__partner_id=F("partner_id"), booking__oil_order__reference=F("reference"))),
         "review": OilOrder.objects.filter(status="review").count(),
         'visible': True, 'today': today,
-        'statuses': [(label, status_counts.get(value, 0)) for value, label in PartnerBooking.Status.choices],
+        'statuses': [(value, label, status_counts.get(value, 0)) for value, label in PartnerBooking.Status.choices],
         'paid': records.aggregate(total=Sum('amount_krw'))['total'] or 0,
         'earned': point_totals["earned"],
         'spent': abs(point_totals["spent"]),
