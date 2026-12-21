@@ -94,6 +94,26 @@ class CaseFlowTests(TestCase):
         with self.assertRaises(CommandError):
             call_command("export_mini_doctor_training", str(self.path.with_name("train.jsonl")))
 
+    def test_symptom_article_allows_reviewed_evidence_and_respects_revocation(self):
+        question = "F56 트렁크 누수"
+        case = dict(CASE, question=question, outcome="검토한 누수 해결 요약")
+        row = dict(ROW, title=question, case=case)
+        self.ingest(row)
+        actual = self.ask(question)
+        self.assertEqual(actual["kind"], "ai")
+        self.assertEqual(actual["sources"][0]["role"], "case")
+        content = json.loads(self.remote.call_args.args[0][-1]["content"])
+        self.assertEqual(content["reviewed_cases"], [
+            {"symptom": question, "outcome": case["outcome"]},
+        ])
+        self.ingest(dict(row, approved=False))
+        again = self.ask(question, context=actual["context"])
+        self.assertEqual(again["kind"], "ai")
+        self.assertFalse(any(s.get("role") == "case" for s in again["sources"]))
+        self.assertNotIn("reviewed_cases", str(self.remote.call_args))
+        self.assertNotIn("검토한 사례 답변", str(self.remote.call_args))
+        self.assertEqual(self.remote.call_count, 2)
+
     def test_invalid_cases_roll_back_batch_and_do_not_log_raw_text(self):
         for changes in ({"allow_ai": "yes"}, {"source_comment_id": 1}, {"source_comment_id": 3},
                         {"source_comment_id": None}, {"question": "R56 루프랙 고정"},

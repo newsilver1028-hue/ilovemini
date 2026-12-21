@@ -397,12 +397,117 @@ class AssistantTest(TestCase):
             .json()
         )
 
-    def test_heater_choices_and_text(self):
+    def test_ordinary_advice_reaches_ai_with_saved_consent_and_no_cases(self):
+        now = timezone.now()
+        record = MemberConsent.objects.create(
+            user=self.user, terms_accepted_at=now, privacy_accepted_at=now,
+            ai_accepted_at=now, ai_notice_version=consent_notice()["consent_version"],
+        )
+        questions = [
+            "F56 트렁크 누수", "F56 비 온 뒤 짐칸 바닥이 젖어요",
+            "F56 히터가 고속에서만 따뜻하고 정차하면 찬바람만 나와요",
+            "F56 엔진오일 교환주기", "R56 트렁크 누수", "와이퍼 닦임 불량",
+            "타이어 교체 시기", "DPF 재생이 뭔가요?",
+        ]
+        for i, question in enumerate(questions, 1):
+            with self.subTest(question=question):
+                self.remote.return_value = ai_result(f"질문별 모의 답변 {i}")
+                # The app omits the legacy per-turn consent flag.
+                reply = self.ask(question, consent=None).json()
+                self.assertEqual(reply["kind"], "ai")
+                self.assertEqual(reply["answer"], f"질문별 모의 답변 {i}")
+                self.assertTrue(reply["charged"])
+                self.assertEqual(reply["remaining_today"], 10 - i)
+                self.assertEqual(self.remote.call_count, i)
+                messages = self.remote.call_args.args[0]
+                content = json.loads(messages[-1]["content"])
+                self.assertEqual(content["question"], question)
+                self.assertNotIn("reviewed_cases", content)
+                self.assertFalse(any(s.get("role") == "case" for s in reply["sources"]))
+                if "엔진오일" in question:
+                    self.assertEqual(reply["sources"][0]["url"], "https://ilovemini.co.kr/maintenance")
+        record.ai_accepted_at = None
+        record.save()
+        free = self.ask(questions[0], consent=None).json()
+        self.assertEqual(free["kind"], "guide")
+        self.assertFalse(free["charged"])
+        self.assertEqual(self.remote.call_count, len(questions))
+
+    def test_followup_uses_previous_question_and_real_member_vehicle_only(self):
+        car = Vehicle.objects.create(
+            model_name="MINI 쿠퍼", generation="F56", model_year=2022,
+            plate_number="12가3456", nickname="내 비공개 차량",
+        )
+        VehicleOwnership.objects.create(vehicle=car, user=self.user)
+        start = self.ask("히터", vehicle_id=car.id).json()
+        self.assertEqual(start["kind"], "clarify")
+        self.remote.assert_not_called()
+        answer = self.ask(
+            start["choices"][0], context=start["context"], vehicle_id=car.id,
+        ).json()
+        self.assertEqual(answer["kind"], "ai")
+        self.remote.assert_called_once()
+        messages = self.remote.call_args.args[0]
+        data = json.loads(messages[-1]["content"])
+        self.assertEqual(data["question"], start["choices"][0])
+        self.assertIn("F56", data["vehicle"])
+        self.assertIn("2022", data["vehicle"])
+        self.assertEqual(data["previous"][0][0], "히터")
+        for value in (car.plate_number, car.nickname, self.user.username):
+            self.assertNotIn(value, str(messages))
+
+    def test_article_without_ai_is_available_and_no_personal_query_leaks(self):
+        question = "F56 트렁크 누수"
+        guest = self.guest(question)
+        with patch("core.assistant.matching_cases") as lookup:
+            for options in ({"consent": False}, {"consent": None}, {"guide_only": True}):
+                reply = self.ask(question, **options).json()
+                self.assertEqual(reply["answer"], guest["answer"])
+                self.assertFalse(reply["charged"])
+            with patch.dict("os.environ", NO_PROVIDER_KEYS):
+                self.assertEqual(self.ask(question).json()["answer"], guest["answer"])
+            self.assertEqual(self.ask(question + " 010-1234-5678").status_code, 400)
+            lookup.assert_not_called()
+        self.remote.assert_not_called()
+        self.assertFalse(AssistantCall.objects.exists())
+
+    def test_matched_article_falls_back_on_limit_without_spending(self):
+        question = "F56 트렁크 누수"
+        AssistantMonth.objects.create(month=self.month, micro_usd=17_857_142)
+        reply = self.ask(question).json()
+        self.assertEqual(reply["kind"], "guide")
+        self.assertEqual(reply["answer"], self.guest(question)["answer"])
+        self.assertIn("한도", reply["notice"])
+        self.assertFalse(reply["charged"])
+        self.remote.assert_not_called()
+        self.assertFalse(AssistantCall.objects.exists())
+
+    def test_matched_article_fallback_does_not_retry_or_hide_duplicate(self):
+        question = "F56 트렁크 누수"
+        rid = str(uuid4())
+        self.remote.side_effect = TimeoutError()
+        reply = self.ask(question, request_id=rid).json()
+        self.assertEqual(reply["kind"], "guide")
+        self.assertEqual(reply["answer"], self.guest(question)["answer"])
+        self.assertIn("재시도", reply["notice"])
+        self.assertTrue(reply["charged"])
+        self.assertEqual(AssistantCall.objects.get().status, "uncertain")
+        self.assertEqual(self.ask(question, request_id=rid).json()["kind"], "duplicate")
+        self.remote.assert_called_once()
+
+    def test_tyre_alerts_keep_immediate_guidance(self):
+        for q in ("공기압 경고등", "타이어 옆에 혹이 생겼어", "타이어 바람빠짐"):
+            reply = self.ask(q).json()
+            self.assertIn("긴급출동", reply["answer"])
+            self.assertFalse(reply["charged"])
+        self.remote.assert_not_called()
+
+    def test_free_heater_choices_and_text(self):
         start = self.ask("히터").json()
         self.assertEqual(len(start["choices"]), 3)
         for q, expected in zip(start["choices"], ["온풍", "좌우", "풍량"]):
             for d in [
-                self.ask(q, context=start["context"]).json(),
+                self.ask(q, context=start["context"], guide_only=True).json(),
                 self.guest("히터 " + q),
                 self.guest(q),
             ]:
@@ -455,13 +560,17 @@ class AssistantTest(TestCase):
         self.assertIn("R57", second["answer"])
         conflict = self.ask("F57 컨버터블 안열려", vehicle_id=car.id).json()
         self.assertNotIn("miniusa.com", str(conflict))
-        self.assertIn(
-            "좌우",
-            self.ask(
-                "히터 한쪽만 따뜻해요", vehicle_id=car.id, context=second["context"]
-            ).json()["answer"],
-        )
         self.remote.assert_not_called()
+        heater = "히터 한쪽만 따뜻해요"
+        free = self.ask(heater, vehicle_id=car.id, context=second["context"], consent=False).json()
+        self.assertIn("좌우", free["answer"])
+        self.remote.assert_not_called()
+        paid = self.ask(heater, vehicle_id=car.id, context=second["context"]).json()
+        self.assertEqual(paid["kind"], "ai")
+        self.remote.assert_called_once()
+        payload = json.loads(self.remote.call_args.args[0][-1]["content"])
+        self.assertIn("R57", payload["vehicle"])
+        self.assertEqual(payload["question"], heater)
 
     def test_mirror_followup_requires_matching_vehicle(self):
         r = self.ask("사이드미러 후진 연동").json()

@@ -1,4 +1,4 @@
-"""Public help topics. Match curated documents locally before requesting paid text."""
+"""Free help topics and the subset that must take precedence over AI."""
 
 import json
 import re
@@ -10,6 +10,13 @@ CATALOG = json.loads(
 
 
 def guide(question, merged, vehicle, *, mini=True):
+    # Public clients always use the same free text, never an external provider.
+    direct, fallback = member_guidance(question, merged, vehicle, mini=mini)
+    return direct or fallback
+
+
+def member_guidance(question, merged, vehicle, *, mini=True):
+    """Return (immediate reply, free fallback) for this turn."""
     query = re.sub(r"\s+", "", question.lower())
     previous = re.sub(r"\s+", "", merged.lower())
     codes, gens, years = identity(merged, vehicle)
@@ -31,32 +38,40 @@ def guide(question, merged, vehicle, *, mini=True):
                     answer=topic["ask"],
                     choices=topic["choices"],
                     sources=[],
-                )
+                ), None
             for item in topic["items"]:
                 if not any(term in text for term in item["terms"]):
                     continue
+                basic = dict(kind="guide", answer=item["body"], sources=[])
                 if heat:
-                    return dict(kind="guide", answer=item["body"], sources=[])
+                    return None, basic
+                if "타이어" in topic["terms"] and ("펑크" in item["terms"] or "경고" in item["terms"]):
+                    return basic, None
                 if not mini:
                     if "사이드미러" in topic["terms"]:
                         return clarify(
                             "사이드미러 기능은 연식과 옵션에 따라 달라요. 차량 설명서의 외부 미러 항목에서 지원 여부를 확인해 주세요."
-                        )
+                        ), None
                     if "엔진오일" in topic["terms"]:
                         if "첫차" in text or "중고차구매" in text:
                             body = "중고차는 연식과 주행거리, 정비 증빙을 함께 확인하세요. 마지막 정비 시점과 교환 항목도 물어보세요."
                         else:
                             body = "차량 설명서의 점검 주기와 마지막 교환 날짜·주행거리를 비교해 주세요. 차종과 엔진에 따라 교환 기준이 달라요."
-                        return dict(kind="guide", answer=body, sources=[])
+                        return None, dict(kind="guide", answer=body, sources=[])
                     if topic.get("codes"):
                         continue
                 if topic.get("codes") and (
                     (codes and (len(codes) != 1 or not codes.issubset(topic["codes"])))
                     or (gens and gens != {"3"})
                 ):
-                    return clarify(
+                    mismatch = clarify(
                         "해당 차량에 맞는 자료를 확인하지 못했어요. 차량 코드와 연식을 확인해 주세요."
                     )
+                    # A single known model outside a symptom article's scope can
+                    # still receive general advice, without the other model's facts.
+                    if "트렁크" in topic["terms"] and max(len(codes), len(gens), len(years)) <= 1:
+                        return None, mismatch
+                    return mismatch, None
                 if "사이드미러" in topic["terms"]:
                     if (
                         not codes
@@ -68,19 +83,18 @@ def guide(question, merged, vehicle, *, mini=True):
                     ):
                         return clarify(
                             "사이드미러 기능은 차량 사양에 따라 달라요. 조수석 미러의 후진 연동 등 정확한 사용법을 확인하려면 차량 코드와 연식을 알려 주세요. 해당 연식의 차량 설명서를 우선해 주세요."
-                        )
+                        ), None
                 if "dpf" in topic["terms"] or not topic.get("url"):
-                    return dict(kind="guide", answer=item["body"], sources=[])
-                return dict(
-                    kind="guide",
-                    answer=item["body"],
-                    sources=[dict(title=topic["source"], url=topic["url"])],
-                )
+                    return None, basic
+                basic["sources"] = [dict(title=topic["source"], url=topic["url"])]
+                if "사이드미러" in topic["terms"]:
+                    return basic, None  # Verified model-specific controls.
+                return None, basic
             if heat and re.fullmatch(
                 r".*(히터|히타|난방|온풍)(이|가|은|는|문제|문의|고장|질문)?[.!?]*", text
             ):
-                return clarify(topic["ask"], topic["choices"])
-    return None
+                return clarify(topic["ask"], topic["choices"]), None
+    return None, None
 
 
 ROOFS = {
