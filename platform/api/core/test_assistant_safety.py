@@ -11,6 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from .ai_providers import Completion
+from .assistant_budget import CYCLE_CAP, cycle_start
 from .models import AssistantMonth
 
 URL = "/api/v2/mini-assistant/turn/"
@@ -114,7 +115,7 @@ class DangerSymptomTests(TestCase):
         self.user = get_user_model().objects.create_user(username="safety-member")
         self.api = APIClient()
         self.api.force_authenticate(self.user)
-        self.month = timezone.localdate().replace(day=1)
+        self.month = cycle_start(timezone.localdate())
         env = patch.dict(
             "os.environ",
             MINI_ASSISTANT_OPENAI_KEY="test-only",
@@ -187,7 +188,7 @@ class DangerSymptomTests(TestCase):
                 self.assert_safety(data, "offline:" + question)
                 self.assertFalse(data["charged"], question)
 
-        AssistantMonth.objects.create(month=self.month, micro_usd=17_857_142)
+        AssistantMonth.objects.create(month=self.month, micro_usd=CYCLE_CAP)
         for question in DANGER:
             data = self.ask(question).json()
             self.assert_safety(data, "quota:" + question)

@@ -30,7 +30,7 @@ import json
 import logging
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import httpx
 from django.conf import settings
@@ -183,8 +183,25 @@ def iter_providers():
     return providers
 
 
+def routing_enabled():
+    """An explicit model pin or custom gateway keeps the existing fixed path."""
+    if os.getenv("OPENAI_MODEL", "").strip():
+        return False
+    return any(
+        p.name == "openai" and p.api_key
+        and p.base_url.rstrip("/") == SPECS["openai"]["base_url"]
+        and p.model == SPECS["openai"]["model"]
+        for p in iter_providers()
+    )
+
+
 def consent_notice() -> dict:
-    """Public notice version changes with the disclosure or active routing."""
+    """Version the configured processors and disclosure before classifying.
+
+    Per-turn choices within the same OpenAI service never change recipients,
+    data, purpose or retention. An endpoint, pinned model or processor change
+    still goes through this version check.
+    """
     from .assistant_budget import openai_priced
 
     routes = [
@@ -298,7 +315,7 @@ def _format(skipped):
     return ",".join(f"{name}:{reason}" for name, reason in skipped)
 
 
-def _call(provider, messages, max_tokens, timeout):
+def _call(provider, messages, max_tokens, timeout, *, profile=None):
     client = client_for(provider, timeout)
     # The production key permits Responses only. Select the API before sending
     # so even ambiguous errors cannot cause a second paid request.
@@ -321,9 +338,12 @@ def _call(provider, messages, max_tokens, timeout):
     try:
         try:
             if use_responses:
+                options = {}
+                if profile:
+                    options = dict(reasoning={"effort": profile.effort}, service_tier="default")
                 response = client.responses.create(
                     model=provider.model, input=messages,
-                    max_output_tokens=max_tokens, store=False,
+                    max_output_tokens=max_tokens, store=False, **options,
                 )
             else:
                 response = client.chat.completions.create(**kwargs)
@@ -363,7 +383,7 @@ def _call(provider, messages, max_tokens, timeout):
     return _message_text(choice.message), usage, finish
 
 
-def complete(messages, max_tokens=500, accept=None):
+def complete(messages, max_tokens=500, accept=None, *, profile=None):
     skipped = []
     paid_attempted = False
     paid_usage = None
@@ -375,7 +395,9 @@ def complete(messages, max_tokens=500, accept=None):
         if provider.paid:
             from .assistant_budget import openai_priced
 
-            if not openai_priced():
+            if profile:
+                provider = replace(provider, model=profile.model)
+            if not openai_priced(provider.model):
                 skipped.append((provider.name, "no_price"))
                 LOG.error(
                     "ai provider skipped provider=%s rank=%s reason=no_price",
@@ -385,7 +407,17 @@ def complete(messages, max_tokens=500, accept=None):
                 continue
             paid_attempted = True
         try:
-            raw, usage, finish = _call(provider, messages, max_tokens, timeout)
+            if provider.paid and profile:
+                # Leave headroom under the app's 30s deadline. One Responses
+                # request, including all reasoning, against the reserved model.
+                seconds = profile.timeout
+                if os.getenv("AI_PROVIDER_TIMEOUT_SECONDS", "").strip():
+                    seconds = min(timeout, seconds)
+                raw, usage, finish = _call(
+                    provider, messages, profile.max_output, seconds, profile=profile
+                )
+            else:
+                raw, usage, finish = _call(provider, messages, max_tokens, timeout)
         except _Stop as exc:
             LOG.error(
                 "ai chat stopped provider=%s rank=%s reason=%s skipped=%s",

@@ -10,7 +10,8 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from .ai_providers import Completion, consent_notice
-from .assistant_budget import quota, reservation, reserve, settle, token_cost
+from .assistant_routing import SOL
+from .assistant_budget import CYCLE_CAP, cycle_start, quota, reservation, reserve, settle, token_cost
 from .models import (
     AssistantCall,
     AssistantMonth,
@@ -47,7 +48,7 @@ class AssistantTest(TestCase):
         self.other = get_user_model().objects.create_user(username="another-member")
         self.api = APIClient()
         self.api.force_authenticate(self.user)
-        self.month = timezone.localdate().replace(day=1)
+        self.month = cycle_start(timezone.localdate())
         env = patch.dict(
             "os.environ",
             MINI_ASSISTANT_OPENAI_KEY="test-only",
@@ -297,8 +298,8 @@ class AssistantTest(TestCase):
         response = self.ask(request_id=rid).json()
         self.assertEqual((response["kind"], response["remaining_today"]), ("ai", 9))
         self.assertEqual(self.ask(request_id=rid).json()["kind"], "duplicate")
-        self.assertEqual(token_cost({"input_tokens": 1500, "output_tokens": 300}), 405)
-        self.assertEqual(AssistantMonth.objects.get().micro_usd, 405)
+        self.assertEqual(token_cost({"input_tokens": 1500, "output_tokens": 300}, SOL.model), 6000)
+        self.assertEqual(AssistantMonth.objects.get().micro_usd, 6000)
         self.remote.assert_called_once()
 
     def test_safety(self):
@@ -309,14 +310,14 @@ class AssistantTest(TestCase):
     def test_timeout(self):
         self.remote.side_effect = TimeoutError()
         self.assertEqual(self.ask().json()["kind"], "unavailable")
-        self.assertEqual(reservation(), 750)
-        self.assertEqual(AssistantMonth.objects.get().micro_usd, 750)
+        self.assertEqual(reservation(SOL), 26_480)
+        self.assertEqual(AssistantMonth.objects.get().micro_usd, 26_480)
         self.assertEqual(AssistantCall.objects.get().status, "uncertain")
 
     def test_budget(self):
-        month = AssistantMonth.objects.create(month=self.month, micro_usd=16_100_000)
+        month = AssistantMonth.objects.create(month=self.month, micro_usd=CYCLE_CAP * 9 // 10)
         self.assertEqual(quota(self.user)["remaining_today"], 3)
-        month.micro_usd = 17_857_142 - (reservation() - 1)
+        month.micro_usd = CYCLE_CAP - (reservation(SOL) - 1)
         month.save()
         response = self.ask().json()
         self.assertEqual(response["kind"], "limit")
@@ -488,7 +489,7 @@ class AssistantTest(TestCase):
 
     def test_matched_article_falls_back_on_limit_without_spending(self):
         question = "F56 트렁크 누수"
-        AssistantMonth.objects.create(month=self.month, micro_usd=17_857_142)
+        AssistantMonth.objects.create(month=self.month, micro_usd=CYCLE_CAP)
         reply = self.ask(question).json()
         self.assertEqual(reply["kind"], "guide")
         self.assertEqual(reply["answer"], self.guest(question)["answer"])

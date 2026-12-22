@@ -1370,6 +1370,9 @@ class AssistantCall(models.Model):
     status = models.CharField(max_length=16, default="reserved")
     input_tokens = models.PositiveIntegerField(default=0)
     output_tokens = models.PositiveIntegerField(default=0)
+    # Tie each paid hold to its quoted model, even across a deploy. NULL for
+    # historical rows and for requests handled entirely by free providers.
+    openai_model = models.CharField(max_length=128, null=True, blank=True)
     # Provider that produced a settled answer. Blank when the call did not succeed.
     # Only "openai" is paid; every other name settles at zero.
     provider = models.CharField(max_length=32, blank=True, default="")

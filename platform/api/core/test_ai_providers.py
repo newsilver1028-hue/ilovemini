@@ -20,7 +20,7 @@ from .ai_providers import (
     request_timeout,
 )
 from .assistant import UNAVAILABLE
-from .assistant_budget import reservation, reserve, settle, token_cost
+from .assistant_budget import CYCLE_CAP, cycle_start, reservation, reserve, settle, token_cost
 from .models import AssistantCall, AssistantMonth
 
 URL = "/api/v2/mini-assistant/turn/"
@@ -479,6 +479,8 @@ class AssistantFallbackTests(TestCase):
             "os.environ",
             {
                 **KEYS,
+                # Preserve coverage for explicitly pinned models and gateways.
+                "OPENAI_MODEL": "gpt-4o-mini",
                 "MINI_ASSISTANT_ENABLED": "1",
                 "MINI_ASSISTANT_PILOT_IDS": str(self.user.pk),
                 "MINI_ASSISTANT_PUBLIC": "0",
@@ -687,17 +689,16 @@ class AssistantFallbackTests(TestCase):
         hold = reservation()
         self.assertEqual(hold, 750)
         self.assertEqual(token_cost({"input_tokens": 3000, "output_tokens": 500}), hold)
-        cap = 25000 * 10**6
-        room = cap // 1400
+        room = CYCLE_CAP
         AssistantMonth.objects.create(
-            month=timezone.localdate().replace(day=1), micro_usd=room - hold
+            month=cycle_start(timezone.localdate()), micro_usd=room - hold
         )
         call, err = reserve(self.user, uuid4())
         self.assertIsNone(err)
         settle(call, {"input_tokens": 3000, "output_tokens": 500})
         month = AssistantMonth.objects.get()
         self.assertEqual(month.micro_usd, room)
-        self.assertLessEqual(month.micro_usd * 1400, cap)
+        self.assertLessEqual(month.micro_usd, CYCLE_CAP)
         self.assertEqual(reserve(self.user, uuid4())[1], "limit")
         with patch("core.ai_providers.client_for") as client:
             self.assertEqual(self.ask().json()["kind"], "limit")

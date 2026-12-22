@@ -24,20 +24,21 @@
 | `NAVER_API_HUB_CLIENT_ID` | 카페글 검색용 NAVER API HUB Client ID |
 | `NAVER_API_HUB_CLIENT_SECRET` | 카페글 검색용 NAVER API HUB Client Secret |
 | `MINI_ASSISTANT_ENABLED` | 미니박사 AI 상담을 켜려면 `1`. 파일럿이 아니면 `MINI_ASSISTANT_PUBLIC=1`도 필요합니다. |
-| `MINI_ASSISTANT_KRW_PER_USD` | 월 한도 환산 환율. 기본값 `1400`. 1000 미만이면 AI 상담이 꺼집니다. |
+| `MINI_ASSISTANT_KRW_PER_USD` | 관리자 원화 표시 환율. 기본값 `1400`. 1000 미만이면 AI 상담이 꺼집니다. |
 | `GEMINI_API_KEY` | Google Gemini. 비어 있으면 그 제공자는 건너뜁니다. |
 | `OPENROUTER_API_KEY` | OpenRouter. 비어 있으면 건너뜁니다. |
 | `GROQ_API_KEY` | Groq. 비어 있으면 건너뜁니다. |
 | `OPENAI_API_KEY` | 유료 OpenAI. 기본 순서에서는 앞의 제공자가 답하지 못할 때만 사용합니다. 비어 있으면 `MINI_ASSISTANT_OPENAI_KEY`를 봅니다. |
 | `AI_PROVIDER_ORDER` | 쉼표로 구분한 시도 순서. 기본값 `gemini,openrouter,groq,openai`. |
-| `AI_PROVIDER_TIMEOUT_SECONDS` | 제공자 하나당 제한 시간(초). 기본값 `10`. |
-| `GEMINI_MODEL` | 기본값 `gemini-2.5-flash`. `OPENROUTER_MODEL` `GROQ_MODEL` `OPENAI_MODEL`도 같은 방식이며 기본값은 `openrouter/free`, `llama-3.3-70b-versatile`, `gpt-4o-mini`입니다. |
+| `AI_PROVIDER_TIMEOUT_SECONDS` | 제공자 하나당 제한 시간(초). 공식 OpenAI 자동 선택 시 Luna 12초, Sol 18초, Astra 22초이고 지정값이 더 짧으면 그 값을 적용합니다. 그 외 기본값은 10초입니다. |
+| `GEMINI_MODEL` | 기본값 `gemini-3.1-flash-lite`. `OPENROUTER_MODEL`과 `GROQ_MODEL`의 기본값은 `openrouter/free`, `llama-3.3-70b-versatile`입니다. |
+| `OPENAI_MODEL` | 공식 주소에서 미지정 시 질문별로 Luna, Sol, Astra를 선택합니다. 값을 지정하면 한 모델로 고정합니다. [모델과 한도 운영 안내](api/MINI_DOCTOR.md#질문별-모델과-사용-한도)를 참고하세요. |
 | `GEMINI_BASE_URL` | 기본값은 Gemini의 OpenAI 호환 주소입니다. `OPENROUTER_BASE_URL`, `GROQ_BASE_URL`, `OPENAI_BASE_URL`도 바꿀 수 있습니다. |
 | `FCM_ENABLED` | Firebase 푸시를 쓸 때 `1` |
 | `FCM_CREDENTIALS_JSON` | Firebase 서비스 계정 JSON 전체를 담는 Render 비밀 환경변수. 키 내용을 저장소나 앱에 넣지 않습니다. |
 | `GOOGLE_APPLICATION_CREDENTIALS` | `FCM_CREDENTIALS_JSON` 대신 Secret File을 쓸 때의 파일 경로 |
 
-키는 Render 환경변수에만 두고 사이트와 앱에는 넣지 않습니다. 키가 없는 제공자는 조용히 건너뜁니다. `OPENAI_API_KEY`(또는 기존 `MINI_ASSISTANT_OPENAI_KEY`)만 있으면 이전처럼 OpenAI만 호출합니다. 비용 한도는 OpenAI 호출에만 반영되고, Gemini·OpenRouter·Groq 응답은 0원으로 정산됩니다. `gpt-4o-mini`는 입력 100만 토큰당 $0.15, 출력 $0.60으로 계산합니다. `OPENAI_INPUT_USD_PER_MILLION`과 `OPENAI_OUTPUT_USD_PER_MILLION`으로 더 높은 단가를 줄 수 있지만, 알려진 모델은 그 공식 단가보다 낮게 계산하지 않습니다. 단가 표에 없는 `OPENAI_MODEL`은 두 값을 모두 넣기 전에는 호출하지 않습니다.
+키는 Render 환경변수에만 두고 사이트와 앱에는 넣지 않습니다. 키가 없는 제공자는 조용히 건너뜁니다. `OPENAI_API_KEY`(또는 기존 `MINI_ASSISTANT_OPENAI_KEY`)만 있으면 이전처럼 OpenAI만 호출합니다. 비용 한도는 OpenAI 호출에만 반영되고, Gemini·OpenRouter·Groq 응답은 0원으로 정산됩니다. 매월 17일 한국 시간에 갱신되는 미니박사 한도는 179달러이며 조직의 실제 잔액과는 별도로 계산합니다. `OPENAI_INPUT_USD_PER_MILLION`과 `OPENAI_OUTPUT_USD_PER_MILLION`으로 더 높은 단가를 줄 수 있지만, 알려진 모델은 그 공식 단가보다 낮게 계산하지 않습니다. 단가 표에 없는 `OPENAI_MODEL`은 두 값을 모두 넣기 전에는 호출하지 않습니다.
 
 `DATABASE_URL`의 암호를 포함한 전체 주소를 Key와 Value 두 칸에 나누지 말고, Key=`DATABASE_URL`, Value=전체 URL 한 줄로 저장합니다. 저장 후 Deploy를 실행합니다. 컨테이너 시작 시 DB migration과 정적 파일 수집을 실행하고 Gunicorn으로 서버를 띄웁니다. Health Check Path는 `/api/health/`로 지정합니다.
 

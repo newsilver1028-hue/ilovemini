@@ -1721,21 +1721,58 @@ admin.site.register(MaintenanceRecommendation, RecommendationAdmin)
 
 
 from .models import AssistantMonth, AssistantCall
-from .assistant_budget import fx
+from .assistant_budget import CYCLE_CAP, CYCLE_DAY, cycle_end, fx
+from .assistant_routing import PROFILES
 
 
 @admin.register(AssistantMonth)
 class AssistantUsageAdmin(AdminCalendarMixin, admin.ModelAdmin):
-    list_display = ("month", "cost_krw", "alert_krw", "pending")
+    list_display = ("period", "usage_usd", "remaining_usd", "cost_krw", "model_counts", "pending")
+    ordering = ("-month",)
+    list_per_page = 12
+
+    @admin.display(description="사용 기간 (한국 시간)", ordering="month")
+    def period(self, obj):
+        if obj.month.day != CYCLE_DAY:
+            return f"{obj.month:%Y-%m} (이전 집계 · 기간 중복 가능)"
+        return f"{obj.month} ~ {cycle_end(obj.month) - timedelta(days=1)}"
+
+    @admin.display(description="추정 사용액 (예약 포함)", ordering="micro_usd")
+    def usage_usd(self, obj):
+        return f"${obj.micro_usd / 1_000_000:,.6f}"
+
+    @admin.display(description="미니박사 잔여 한도 / 상한")
+    def remaining_usd(self, obj):
+        if obj.month.day != CYCLE_DAY:
+            return "이전 집계"
+        left = max(0, CYCLE_CAP - obj.micro_usd)
+        return f"${left / 1_000_000:,.6f} / ${CYCLE_CAP / 1_000_000:,.2f}"
 
     @admin.display(description="환산 원화 (예약 포함)")
     def cost_krw(self, obj):
         return f"{obj.micro_usd * fx() / 1000000:,.2f}" if fx() else "단가 확인 필요"
 
+    def _counts(self, obj):
+        if not hasattr(obj, "_usage_counts"):
+            calls = AssistantCall.objects.filter(day__gte=obj.month, day__lt=cycle_end(obj.month))
+            if obj.month.day != CYCLE_DAY:
+                calls = calls.filter(openai_model__isnull=True)
+            obj._usage_counts = list(calls.values("openai_model", "status").annotate(n=Count("pk")))
+        return obj._usage_counts
+
+    @admin.display(description="모델별 요청 (예약 포함)")
+    def model_counts(self, obj):
+        if obj.month.day != CYCLE_DAY:
+            return "이전 집계"
+        counts = self._counts(obj)
+        return " · ".join(
+            f"{p.model.split('-')[-1].title()} {sum(r['n'] for r in counts if r['openai_model'] == p.model)}건"
+            for p in PROFILES
+        )
+
     @admin.display(description="정산 확인 필요")
     def pending(self, obj):
-        return AssistantCall.objects.filter(day__year=obj.month.year, day__month=obj.month.month,
-                                            status__in=["reserved","uncertain"]).count()
+        return sum(r["n"] for r in self._counts(obj) if r["status"] in ("reserved", "uncertain"))
 
     def has_add_permission(self, request):
         return False
