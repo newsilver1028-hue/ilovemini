@@ -19,7 +19,7 @@ from .models import (Partner, PartnerBooking, PartnerStaff, PartnerWorkOrder, Pa
 @skipUnlessDBFeature("has_select_for_update")
 class WorkshopConcurrencyTests(TransactionTestCase):
     def setUp(self):
-        self.shop = Partner.objects.create(name="병렬 확인", is_active=True)
+        self.shop = Partner.objects.create(name="병렬 확인", is_active=True, booking_enabled=True)
         self.visit = (timezone.localtime() + timedelta(days=4)).replace(hour=10, minute=0, second=0, microsecond=0)
         self.members = [get_user_model().objects.create_user(f"staff-{i}") for i in range(2)]
         self.browsers = []

@@ -128,10 +128,26 @@ def is_slot_available(partner, starts_at, duration_minutes, *, exclude_booking_i
     return True, ""
 
 
+def _has_schedule(partner, day):
+    return (PartnerWeeklySchedule.objects.filter(partner=partner).exists()
+            or PartnerScheduleException.objects.filter(partner=partner, date=day).exists())
+
+
+def app_booking_slots(partner, day, service_name):
+    # Pause only customer intake. Existing jobs still need a working shop calendar.
+    if not partner.accepts_app_bookings:
+        return {
+            "booking_enabled": False, "slots": [], "configured": _has_schedule(partner, day),
+            "duration_minutes": service_duration(partner, service_name),
+            "detail": "현재 앱 예약을 받지 않는 업체입니다.",
+        }
+    return {"booking_enabled": True, **available_slots(partner, day, service_name)}
+
+
 def available_slots(partner, day, service_name):
     window, pause = _day_schedule(partner, day)
     if not window:
-        configured = PartnerWeeklySchedule.objects.filter(partner=partner).exists() or PartnerScheduleException.objects.filter(partner=partner, date=day).exists()
+        configured = _has_schedule(partner, day)
         return {"configured": configured,
                 "duration_minutes": service_duration(partner, service_name), "slots": []}
     opens_at, closes_at, interval = window

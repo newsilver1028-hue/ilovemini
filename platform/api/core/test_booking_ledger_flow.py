@@ -34,7 +34,7 @@ class BookingLedgerFlowTests(TestCase):
         self.staff = get_user_model().objects.create_user("fixture-advisor")
         for user in (self.owner, self.staff):
             PushDevice.objects.create(user=user, installation_id=user.username, platform="android")
-        self.shop = Partner.objects.create(name="테스트 타이어", branch_label="가상점", is_active=True)
+        self.shop = Partner.objects.create(name="테스트 타이어", branch_label="가상점", is_active=True, booking_enabled=True)
         PartnerStaff.objects.create(user=self.staff, partner=self.shop, is_active=True,
                                     can_manage_bookings=True, can_verify_records=True)
         self.vehicle = Vehicle.objects.create(model_name="MINI 로드스터", plate_number="검수0001",

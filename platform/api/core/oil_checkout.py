@@ -47,7 +47,7 @@ class CheckoutThrottle(UserRateThrottle):
 def checkout(request, partner_id):
     if not enabled():
         return Response({"packages": []}) if request.method == "GET" else Response({"detail":"현재 선결제를 이용할 수 없습니다."},status=503)
-    rates = OilPackage.objects.filter(active=True,partner_id=partner_id,partner__is_active=True)
+    rates = OilPackage.objects.filter(active=True,partner_id=partner_id,partner__is_active=True,partner__booking_enabled=True)
     if request.method == "GET":
         return Response({"packages": list(rates.values("id","name","price","terms"))})
     data = request.data
@@ -55,6 +55,8 @@ def checkout(request, partner_id):
         return Response({"detail":"상품을 선택하세요."},status=400)
     with transaction.atomic():
         shop = get_object_or_404(Partner.objects.select_for_update(),pk=partner_id,is_active=True)
+        if not shop.accepts_app_bookings:
+            return Response({"booking_enabled": False, "detail": "현재 앱 예약을 받지 않는 업체입니다."}, status=409)
         rate = get_object_or_404(rates.select_for_update(),pk=data["package"])
         if rate.price != data.get("expected_price"):
             return Response({"detail":"판매가가 변경되었습니다. 다시 확인해 주세요."},status=409)
@@ -251,6 +253,8 @@ def pay(request, token):
         # A pending checkout may predate a change to the workshop schedule.
         # Always allow provider returns and payment status checks.
         if "return" not in request.GET:
+            if not order.partner.accepts_app_bookings:
+                return HttpResponse("현재 앱 예약을 받지 않는 업체입니다.", status=409, content_type="text/plain; charset=utf-8")
             available, reason = is_slot_available(order.partner, order.scheduled_at, order.duration_minutes,
                                                   exclude_order=order.pk)
             if not available:

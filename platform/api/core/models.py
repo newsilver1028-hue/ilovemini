@@ -357,7 +357,15 @@ class Partner(models.Model):
     representative_photo_content_type = models.CharField(max_length=32, blank=True, editable=False)
     is_sponsored = models.BooleanField(default=False)
     is_active = models.BooleanField(default=False)
+    booking_enabled = models.BooleanField(
+        "앱 예약", default=False, db_default=False,
+        help_text="담당자와 예약 시간을 준비한 업체만 켜세요. 끄면 앱에서 새 예약을 받지 않습니다. 업체 정보와 기존 예약은 유지됩니다.",
+    )
     display_order = models.PositiveSmallIntegerField(default=100)
+
+    @property
+    def accepts_app_bookings(self):
+        return self.is_active and self.booking_enabled
 
     class Meta:
         ordering = ["display_order", "name"]

@@ -6,7 +6,7 @@ import os
 import time
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -23,6 +23,8 @@ from .booking_schedule import is_slot_available
 class PackageTests(TestCase):
     def setUp(self):
         fixture.WorkshopAuditTests.setUp(self)
+        self.partner.booking_enabled = True
+        self.partner.save(update_fields=["booking_enabled"])
         self.url = reverse("partner_admin:package-settlements")
         self.checkout = reverse("oil-checkout",args=[self.partner.pk])
         self.api = APIClient()
@@ -40,6 +42,28 @@ class PackageTests(TestCase):
         self.ref = self.order.reference
         self.payment = dict(id=self.ref,storeId="test-store",channel=dict(key="test-channel",type="LIVE"),
             amount={"total":165000,"cancelled":0},currency="KRW",status="PAID")
+
+    @override_settings(CACHES={"default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "LOCATION": "booking-switch-package_settlements",
+    }})
+    def test_paused_intake_blocks_new_payments_but_not_provider_reconciliation(self):
+        self.prepare()
+        checkout_url = self.api.post(self.checkout, self.data, format="json").json()["url"]
+        self.partner.booking_enabled = False
+        self.partner.save(update_fields=["booking_enabled"])
+        self.assertEqual(self.api.get(self.checkout).json()["packages"], [])
+        blocked = self.api.post(self.checkout, self.data, format="json")
+        self.assertEqual(blocked.status_code, 409)
+        self.assertFalse(blocked.json()["booking_enabled"])
+        self.assertEqual(self.client.get(checkout_url).status_code, 409)
+        self.assertEqual(OilOrder.objects.count(), 1)
+        self.assertFalse(PartnerBooking.objects.exists())
+        self.assertNotContains(self.client.get(checkout_url + "?return=1"), "카드로 선결제")
+        # Do not lose an already captured payment if its provider callback is late.
+        self.assertEqual(reconcile(self.ref, self.payment), "paid")
+        self.assertEqual(PartnerBooking.objects.count(), 1)
+        self.assertContains(self.client.get(checkout_url), "결제 및 예약 확정")
 
     def test_flow(self):
         self.assertNotIn("labor",self.api.get(self.checkout).json()["packages"][0])

@@ -564,9 +564,9 @@ class PartnerAdmin(AdminCalendarMixin, admin.ModelAdmin):
         missing = [label for key, label in PROFILE_FIELDS.items() if not getattr(obj, key).strip()]
         return " · ".join(missing) if missing else "입력 완료"
 
-    list_display = ("name", "branch_label", "region", "profile_check", "is_active", "is_sponsored", "display_order")
-    list_editable = ("is_active", "is_sponsored", "display_order")
-    list_filter = (ShopSegment, "is_active", "is_sponsored", "region")
+    list_display = ("name", "branch_label", "region", "profile_check", "is_active", "booking_enabled", "is_sponsored", "display_order")
+    list_editable = ("is_active", "booking_enabled", "is_sponsored", "display_order")
+    list_filter = (ShopSegment, "is_active", "booking_enabled", "is_sponsored", "region")
     search_fields = ("name", "branch_label", "region", "description", "address")
     save_on_top = True
     inlines = (PartnerImageInline, OfferInline)
@@ -580,7 +580,7 @@ class PartnerAdmin(AdminCalendarMixin, admin.ModelAdmin):
         ("대표 매장 사진", {"fields": ("storefront_upload_status", "storefront_photo_url", "storefront_photo_upload", "clear_storefront_photo_upload")}),
         ("대표 정비사", {"fields": ("representative_name", "representative_title", "representative_experience_years", "representative_upload_status", "representative_photo_url", "representative_photo_upload", "clear_representative_photo_upload")}),
         ("연락처 및 연결", {"fields": ("address", "phone", "hours", "cafe_url", "kakao_channel_url", "map_url")}),
-        ("앱 노출 설정", {"fields": ("is_active", "is_sponsored", "display_order")}),
+        ("앱 노출 설정", {"fields": ("is_active", "booking_enabled", "is_sponsored", "display_order")}),
     )
 
     def get_urls(self):

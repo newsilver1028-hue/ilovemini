@@ -163,7 +163,7 @@ class ApiAccessTests(TestCase):
         self.assertTrue(verified.data["plate_confirmed"])
 
     def test_partner_booking_is_saved_and_visible_to_customer(self):
-        partner = Partner.objects.create(name="예약 테스트 업체", is_active=True)
+        partner = Partner.objects.create(name="예약 테스트 업체", is_active=True, booking_enabled=True)
         scheduled_at = (timezone.localtime() + timedelta(days=2)).replace(hour=10, minute=0, second=0, microsecond=0).isoformat()
         response = self.client.post("/api/bookings/", {
             "partner": partner.pk, "vehicle": self.mine.pk, "scheduled_at": scheduled_at,

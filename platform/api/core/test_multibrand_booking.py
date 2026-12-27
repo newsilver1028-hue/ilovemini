@@ -51,7 +51,7 @@ class MultiBrandBookingTests(TestCase):
         self.assertEqual(other["manufacturer"], "현대")
         quote = self.quote(other)
 
-        shop = Partner.objects.create(name="테스트 타이어점", is_active=True)
+        shop = Partner.objects.create(name="테스트 타이어점", is_active=True, booking_enabled=True)
         staff = get_user_model().objects.create_user("test-booking-manager")
         PartnerStaff.objects.create(
             user=staff, partner=shop, is_active=True, can_manage_bookings=True, can_verify_records=True,

@@ -30,7 +30,7 @@ class IntakeTests(TestCase):
         self.worker = get_user_model().objects.create_user("local-worker")
         self.owner = get_user_model().objects.create_user("local-owner")
         NaverIdentity.objects.create(user=self.worker, subject="local-subject", nickname="테스트 직원")
-        self.shop = Partner.objects.create(name="시범매장", is_active=True)
+        self.shop = Partner.objects.create(name="시범매장", is_active=True, booking_enabled=True)
         self.other = Partner.objects.create(name="타업체", is_active=True)
         self.client.force_login(self.root)
         self.app = APIClient()

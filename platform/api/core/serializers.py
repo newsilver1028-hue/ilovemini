@@ -229,7 +229,7 @@ class PartnerSerializer(serializers.ModelSerializer):
     average_rating = serializers.FloatField(read_only=True)
     class Meta:
         model = Partner
-        fields = ["id", "name", "branch_label", "region", "service_categories", "description", "business_info", "logo_url", "storefront_photo_url", "introduction_images", "representative_name", "representative_title", "representative_experience_years", "representative_photo_url", "address", "phone", "hours", "cafe_url", "kakao_channel_url", "map_url", "is_sponsored", "display_order", "review_count", "average_rating"]
+        fields = ["id", "name", "branch_label", "region", "service_categories", "description", "business_info", "logo_url", "storefront_photo_url", "introduction_images", "representative_name", "representative_title", "representative_experience_years", "representative_photo_url", "address", "phone", "hours", "cafe_url", "kakao_channel_url", "map_url", "booking_enabled", "is_sponsored", "display_order", "review_count", "average_rating"]
 
 
 class PartnerReviewSerializer(serializers.ModelSerializer):
@@ -254,6 +254,7 @@ class OfferSerializer(serializers.ModelSerializer):
 
 
 class PartnerBookingSerializer(serializers.ModelSerializer):
+    partner_booking_enabled = serializers.BooleanField(source="partner.accepts_app_bookings", read_only=True)
     prepaid = serializers.SerializerMethodField()
 
     def get_prepaid(self,obj):
@@ -277,7 +278,7 @@ class PartnerBookingSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = PartnerBooking
-        fields = ["prepaid", "id", "partner", "partner_name", "partner_branch_label", "partner_region", "vehicle", "vehicle_name", "vehicle_plate_number", "scheduled_at", "duration_minutes", "assigned_resource",
+        fields = ["prepaid", "id", "partner", "partner_booking_enabled", "partner_name", "partner_branch_label", "partner_region", "vehicle", "vehicle_name", "vehicle_plate_number", "scheduled_at", "duration_minutes", "assigned_resource",
                   "service_type", "customer_note", "contact_phone", "status", "status_label", "can_manage", "can_verify_records", "is_customer",
                   "cancellation_reason", "partner_note", "requested_at", "updated_at"]
         # Resource allocation is workshop-managed. Public booking callers must
@@ -313,8 +314,8 @@ class PartnerBookingSerializer(serializers.ModelSerializer):
         return obj.vehicle.plate_number if obj.vehicle_id else ""
 
     def validate_partner(self, partner):
-        if not partner.is_active:
-            raise serializers.ValidationError("현재 예약을 받지 않는 업체입니다.")
+        if not partner.accepts_app_bookings:
+            raise serializers.ValidationError("현재 앱 예약을 받지 않는 업체입니다.")
         return partner
 
     def validate_scheduled_at(self, value):
@@ -353,7 +354,11 @@ class PartnerBookingSerializer(serializers.ModelSerializer):
         partner = validated_data["partner"]
         with transaction.atomic():
             # Serialize competing booking requests for the same workshop.
-            partner.__class__.objects.select_for_update().get(pk=partner.pk)
+            partner = partner.__class__.objects.select_for_update().get(pk=partner.pk)
+            # The operator may have paused intake since is_valid() ran.
+            if not partner.accepts_app_bookings:
+                raise serializers.ValidationError({"partner": "현재 앱 예약을 받지 않는 업체입니다."})
+            validated_data["partner"] = partner
             duration = service_duration(partner, validated_data["service_type"])
             available, reason = is_slot_available(partner, validated_data["scheduled_at"], duration)
             if not available:

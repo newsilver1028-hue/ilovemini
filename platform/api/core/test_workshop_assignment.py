@@ -20,7 +20,7 @@ from .partner_admin import partner_admin_site
 @override_settings(CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}})
 class AssignmentTests(TestCase):
     def setUp(self):
-        self.shop = Partner.objects.create(name="배정 검수", is_active=True)
+        self.shop = Partner.objects.create(name="배정 검수", is_active=True, booking_enabled=True)
         self.staff = staff = get_user_model().objects.create_user("assignment-test")
         PartnerStaff.objects.create(partner=self.shop, user=staff, can_manage_bookings=True)
         self.client.force_login(staff)
