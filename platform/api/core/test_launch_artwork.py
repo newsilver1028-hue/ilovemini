@@ -3,6 +3,7 @@ from io import BytesIO
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
@@ -61,6 +62,23 @@ class LaunchArtworkTests(TestCase):
         form = AppContentAdminForm()
         self.assertIn("1200×1200px", form.fields["image_upload"].help_text)
         self.assertNotIn("data-launch-width", form.fields["image_upload"].widget.attrs)
+
+    def test_retired_banners_unavailable_in_both_admin_forms(self):
+        self.client.force_login(get_user_model().objects.create_superuser(
+            "retired_banner_test", "test@example.test", None,
+        ))
+        for route in ("admin:core_seasonbanner_add", "admin:core_appcontent_add"):
+            page = self.client.get(reverse(route))
+            self.assertNotContains(page, "partner-deutsch")
+            self.assertNotContains(page, "mini-october")
+        self.assertNotIn("asset_key", SeasonBannerAdminForm().fields)
+        asset = AppContentAdminForm().fields["asset_key"]
+        for retired in ("partner-deutsch", "mini-october"):
+            with self.assertRaises(ValidationError):
+                asset.clean(retired)
+        for allowed in ("", "partner-printtrap", "partner-kumho", "phone-holder",
+                        "grille-parts", "shift-knob"):
+            self.assertEqual(asset.clean(allowed), allowed)
 
     def test_both_files_round_trip_with_separate_versioned_urls(self):
         mobile = picture((1320, 2868), fmt="WEBP")

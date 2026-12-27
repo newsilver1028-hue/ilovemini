@@ -1499,7 +1499,8 @@ class SeasonBannerAdminForm(forms.ModelForm):
 
     class Meta:
         model = SeasonBanner
-        fields = "__all__"
+        # The sole bundled launch promotion has been retired from the app.
+        exclude = ("asset_key",)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1552,7 +1553,7 @@ class SeasonBannerAdmin(AdminCalendarMixin, admin.ModelAdmin):
     date_hierarchy = "starts_at"
     save_on_top = True
     fieldsets = (
-        ("배너 내용", {"fields": ("title", "subtitle", "asset_key")}),
+        ("배너 내용", {"fields": ("title", "subtitle")}),
         ("반응형 공용 · 휴대폰과 펼친 폴드", {
             "description": (
                 f"{_launch_spec(LAUNCH_WIDE_SIZE)} (2:1). 한 장만 제작하면 여기에 등록하세요. "
@@ -1598,6 +1599,13 @@ class AppContentAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # A retired key would leave a blank banner on current clients.
+        asset = self.fields.get("asset_key")
+        if asset is not None:
+            asset.choices = [
+                (key, label) for key, label in asset.choices
+                if key not in {"partner-deutsch", "mini-october"}
+            ]
         self.fields["image_url"].help_text = (
             "권장 1200×1200px(1:1 정사각형), 최소 800×800px. "
             "앱 카드에서 잘리지 않도록 주요 피사체를 중앙에 두세요. 공개 HTTPS 이미지 주소를 입력하거나 아래에서 파일을 첨부하세요."
