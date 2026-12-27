@@ -33,12 +33,7 @@ def member_guidance(question, merged, vehicle, *, mini=True):
             if heat and re.search("열선시트|시트히터|히터시트|유리열선", text):
                 continue
             if text in topic["terms"] and topic.get("choices"):
-                return dict(
-                    kind="clarify",
-                    answer=topic["ask"],
-                    choices=topic["choices"],
-                    sources=[],
-                ), None
+                return None, clarify(topic["ask"], topic["choices"])
             for item in topic["items"]:
                 if not any(term in text for term in item["terms"]):
                     continue
@@ -49,9 +44,9 @@ def member_guidance(question, merged, vehicle, *, mini=True):
                     return basic, None
                 if not mini:
                     if "사이드미러" in topic["terms"]:
-                        return clarify(
+                        return None, clarify(
                             "사이드미러 기능은 연식과 옵션에 따라 달라요. 차량 설명서의 외부 미러 항목에서 지원 여부를 확인해 주세요."
-                        ), None
+                        )
                     if "엔진오일" in topic["terms"]:
                         if "첫차" in text or "중고차구매" in text:
                             body = "중고차는 연식과 주행거리, 정비 증빙을 함께 확인하세요. 마지막 정비 시점과 교환 항목도 물어보세요."
@@ -69,7 +64,7 @@ def member_guidance(question, merged, vehicle, *, mini=True):
                     )
                     # A single known model outside a symptom article's scope can
                     # still receive general advice, without the other model's facts.
-                    if "트렁크" in topic["terms"] and max(len(codes), len(gens), len(years)) <= 1:
+                    if max(len(codes), len(gens), len(years)) <= 1:
                         return None, mismatch
                     return mismatch, None
                 if "사이드미러" in topic["terms"]:
@@ -81,19 +76,17 @@ def member_guidance(question, merged, vehicle, *, mini=True):
                             previous + compact(vehicle),
                         )
                     ):
-                        return clarify(
+                        return None, clarify(
                             "사이드미러 기능은 차량 사양에 따라 달라요. 조수석 미러의 후진 연동 등 정확한 사용법을 확인하려면 차량 코드와 연식을 알려 주세요. 해당 연식의 차량 설명서를 우선해 주세요."
-                        ), None
+                        )
                 if "dpf" in topic["terms"] or not topic.get("url"):
                     return None, basic
                 basic["sources"] = [dict(title=topic["source"], url=topic["url"])]
-                if "사이드미러" in topic["terms"]:
-                    return basic, None  # Verified model-specific controls.
                 return None, basic
             if heat and re.fullmatch(
                 r".*(히터|히타|난방|온풍)(이|가|은|는|문제|문의|고장|질문)?[.!?]*", text
             ):
-                return clarify(topic["ask"], topic["choices"]), None
+                return None, clarify(topic["ask"], topic["choices"])
     return None, None
 
 

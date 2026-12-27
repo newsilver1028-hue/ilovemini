@@ -18,7 +18,11 @@ PARTS = {
 }
 def part_history(flat, car, label):
     part = next((k for k,v in PARTS.items() if re.search(v, flat)), None)
-    if not part or not re.search('이력|기록|최근|마지막|언제.*(갈았|교체했|바꿨|교환했)|지난번',flat):
+    # A time clue in a symptom ("최근 배터리를 바꿨는데…") is not a lookup.
+    if not part or not (
+        re.search('이력|기록|내역|언제.*(갈았|교체했|바꿨|교환했)|(갈았|교체|교환|바꾼).*언제', flat)
+        or re.fullmatch(r'(최근에?|마지막|지난번)(?:' + PARTS[part] + r')(?:교체|교환|점검)?(?:일자|날짜|비용|언제|알려줘|요|[?.!])*', flat)
+    ):
         return None
     if not car:
         return '차계부에서 차량을 등록하고 조회할 차량을 선택해 주세요.'
