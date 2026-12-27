@@ -1,6 +1,7 @@
+from base64 import b64encode
 from datetime import date, datetime, time, timedelta
 from io import BytesIO
-from PIL import Image
+from PIL import Image, ImageOps
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.template.response import TemplateResponse
 from django.http import HttpResponseRedirect
@@ -128,6 +129,13 @@ def _apply_admin_image_upload(form, cleaned, upload_field, data_field, content_t
 
 
 class PartnerAdminForm(forms.ModelForm):
+    logo_upload = forms.FileField(
+        label="업체 로고 파일", required=False,
+        help_text="권장 512×512px 정사각형, PNG·JPEG·WebP, 최대 5MB. 가로형도 비율을 유지합니다. 새 파일을 선택하고 저장하면 교체됩니다.",
+        widget=forms.FileInput(attrs={"accept": "image/png,image/jpeg,image/webp"}),
+    )
+    clear_logo = forms.BooleanField(label="업체 로고 삭제", required=False,
+        help_text="체크하고 저장하면 앱에 기본 아이콘이 표시됩니다.")
     description = forms.CharField(label="업체 소개 글", required=False,
         help_text="앱의 업체 상세 → 사진 아래 ‘업체 소개’에 표시됩니다. 소개 문구를 자유롭게 작성하세요.",
         widget=forms.Textarea(attrs={"rows": 6, "cols": 70, "placeholder": "매장의 특징, 전문 서비스, 고객에게 전하고 싶은 내용을 작성하세요."}))
@@ -171,14 +179,41 @@ class PartnerAdminForm(forms.ModelForm):
     def clean_service_categories(self):
         return list(dict.fromkeys(self.cleaned_data["service_categories"]))
 
+    def clean_logo_upload(self):
+        upload = self.cleaned_data.get("logo_upload")
+        if not upload:
+            return None
+        if upload.size > 5 * 1024 * 1024:
+            raise forms.ValidationError("로고는 5MB 이하로 첨부해 주세요.")
+        try:
+            with Image.open(upload, formats=("PNG", "JPEG", "WEBP")) as image:
+                if image.width * image.height > 16_000_000:
+                    raise forms.ValidationError("로고는 1,600만 화소 이하로 첨부해 주세요.")
+                if getattr(image, "is_animated", False):
+                    raise forms.ValidationError("움직이지 않는 로고 한 장을 선택해 주세요.")
+                image.thumbnail((256, 256), Image.Resampling.LANCZOS)
+                logo = ImageOps.exif_transpose(image).convert("RGBA")
+                logo.info.clear()
+                output = BytesIO()
+                logo.save(output, format="PNG")
+                return output.getvalue()
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
+            raise forms.ValidationError("로고를 읽을 수 없습니다. PNG, JPEG, WebP 파일을 확인해 주세요.") from error
+
     def clean(self):
         cleaned = super().clean()
+        if cleaned.get("logo_upload") and cleaned.get("clear_logo"):
+            self.add_error("clear_logo", "로고 교체와 삭제 중 하나만 선택해 주세요.")
+        elif cleaned.get("logo_upload"):
+            self.instance.logo_data = cleaned["logo_upload"]
+        elif cleaned.get("clear_logo") and "logo_upload" not in self.errors:
+            self.instance.logo_data = None
         _apply_admin_image_upload(self, cleaned, "storefront_photo_upload", "storefront_photo_data", "storefront_photo_content_type", "clear_storefront_photo_upload")
         _apply_admin_image_upload(self, cleaned, "representative_photo_upload", "representative_photo_data", "representative_photo_content_type", "clear_representative_photo_upload")
         return cleaned
 
     class Media:
-        js = ("core/partner_service_categories.js",)
+        js = ("core/partner_service_categories.js", "core/partner_logo.js")
 
 
 class OfferAdminForm(forms.ModelForm):
@@ -535,9 +570,11 @@ class PartnerAdmin(AdminCalendarMixin, admin.ModelAdmin):
     search_fields = ("name", "branch_label", "region", "description", "address")
     save_on_top = True
     inlines = (PartnerImageInline, OfferInline)
-    readonly_fields = ("storefront_upload_status", "representative_upload_status")
+    readonly_fields = ("logo_preview", "storefront_upload_status", "representative_upload_status")
     fieldsets = (
         ("업체 기본 정보", {"fields": ("name", "branch_label", "region", "service_categories")}),
+        ("업체 로고", {"description": "앱 협력업체 목록의 업체명 앞에 표시됩니다. 저장 후 앱에서 목록을 아래로 당겨 새로고침하세요. 매장 사진과 별도로 관리됩니다.",
+                     "fields": ("logo_preview", "logo_upload", "clear_logo")}),
         ("업체 소개 글", {"description": "앱의 사진 아래 소개 문구를 수정하는 곳입니다.", "fields": ("description",)}),
         ("매장 상세 안내", {"description": "앱의 업체 정보에 표시할 방문 및 이용 안내입니다.", "fields": ("business_info",)}),
         ("대표 매장 사진", {"fields": ("storefront_upload_status", "storefront_photo_url", "storefront_photo_upload", "clear_storefront_photo_upload")}),
@@ -555,6 +592,17 @@ class PartnerAdmin(AdminCalendarMixin, admin.ModelAdmin):
             ),
         ]
         return custom + super().get_urls()
+
+    @admin.display(description="로고 미리보기")
+    def logo_preview(self, obj):
+        # Inactive shops have no public media endpoint. Keep this preview admin-only.
+        logo = obj.logo_data if obj else None
+        image = format_html(
+            '<img src="data:image/png;base64,{}" width="72" height="72" '
+            'style="object-fit:contain;background:white;border-radius:10px;padding:5px" alt="업체 로고">',
+            b64encode(logo).decode("ascii"),
+        ) if logo else "미등록 · 앱에 기본 아이콘이 표시됩니다."
+        return format_html('<div id="partner-logo-preview" aria-live="polite">{}</div>', image)
 
     @admin.display(description="첨부 상태")
     def storefront_upload_status(self, obj):

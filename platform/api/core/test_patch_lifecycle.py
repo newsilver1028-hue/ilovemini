@@ -52,4 +52,4 @@ class PatchLifecycleTests(TestCase):
         self.assertNotEqual(Partner.objects.get(name='아이모터스랩 죽전점').pk, old_id)
         self.assertEqual(Partner.objects.get(name='랩스타모터스').service_categories, ['정비'])
         call_command('sync_ilovemini_partners')
-        self.assertEqual(Partner.objects.count(), 29)
+        self.assertEqual(Partner.objects.count(), 28)

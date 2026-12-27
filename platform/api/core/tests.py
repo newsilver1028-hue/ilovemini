@@ -895,7 +895,7 @@ class PartnerSyncCommandTests(TestCase):
     def test_sync_creates_and_updates_the_exact_operator_list_idempotently(self):
         Partner.objects.create(name="랩스터터스")
         call_command("sync_ilovemini_partners", force=True, verbosity=0)
-        self.assertEqual(Partner.objects.count(), 29)
+        self.assertEqual(Partner.objects.count(), 28)
         self.assertEqual(Partner.objects.filter(name__startswith="아이모터스랩").count(), 2)
         self.assertEqual(Partner.objects.get(name="군팩토리").region, "서울 양천구 목동")
         self.assertEqual(Partner.objects.get(name="카카오파츠 서초").service_categories, ["전장", "오디오·전장"])
@@ -903,20 +903,20 @@ class PartnerSyncCommandTests(TestCase):
         self.assertTrue(partner.is_active)
         self.assertEqual(partner.cafe_url, "https://m.cafe.naver.com/ca-fe/cafes/13071593/menus/286")
         self.assertFalse(Partner.objects.filter(name="랩스터터스").exists())
-        package = Partner.objects.get(name="대한민국대표 금호타이어")
-        self.assertEqual(package.service_categories, ["신차패키지", "타이어"])
-        self.assertEqual(package.cafe_url, "")
+        self.assertFalse(Partner.objects.filter(name="대한민국대표 금호타이어").exists())
+        self.assertEqual(Partner.objects.get(name="모터스킨").service_categories, ["신차패키지", "썬팅", "PPF"])
+        self.assertEqual(Partner.objects.get(name="에스튠 수원").service_categories, ["튜닝·전장", "썬팅"])
         inch_up = Partner.objects.get(name="인치업매니아 송파점")
         self.assertEqual(inch_up.service_categories, ["휠", "타이어"])
         self.assertEqual(inch_up.branch_label, "송파점")
         pending = Partner.objects.filter(region="지역 확인 필요", cafe_url="")
-        self.assertEqual(pending.count(), 3)
+        self.assertEqual(pending.count(), 2)
         self.assertEqual(set(pending.values_list("name", flat=True)), {
-            "렌트리스 얼마면탈까", "수입차부품 프린트랩", "대한민국대표 금호타이어",
+            "렌트리스 얼마면탈까", "수입차부품 프린트랩",
         })
 
         call_command("sync_ilovemini_partners", verbosity=0)
-        self.assertEqual(Partner.objects.count(), 29)
+        self.assertEqual(Partner.objects.count(), 28)
 
 
 class HandoverPrivacyTests(TestCase):

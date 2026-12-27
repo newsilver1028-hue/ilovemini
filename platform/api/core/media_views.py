@@ -48,6 +48,9 @@ def season_banner_image(request, pk, wide=False):
 
 
 def partner_image(request, pk, image_kind):
+    if image_kind == "logo":
+        partner = get_object_or_404(Partner.objects.only("logo_data"), pk=pk, is_active=True)
+        return _image_response(partner.logo_data, "image/png")
     partner = get_object_or_404(Partner, pk=pk, is_active=True)
     fields = {
         "storefront": (partner.storefront_photo_data, partner.storefront_photo_content_type),

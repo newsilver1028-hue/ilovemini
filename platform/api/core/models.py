@@ -343,6 +343,8 @@ class Partner(models.Model):
     cafe_url = models.URLField(blank=True)
     kakao_channel_url = models.URLField("카카오톡 채널 상담 주소", max_length=2048, blank=True, help_text="예: https://pf.kakao.com/_채널ID/chat")
     map_url = models.URLField(blank=True)
+    # A small, normalized PNG for the app list, separate from the full-size gallery.
+    logo_data = models.BinaryField("업체 로고", null=True, blank=True, editable=False)
     storefront_photo_url = models.URLField(max_length=2048, blank=True)
     storefront_photo_data = models.BinaryField(null=True, blank=True, editable=False)
     storefront_photo_content_type = models.CharField(max_length=32, blank=True, editable=False)

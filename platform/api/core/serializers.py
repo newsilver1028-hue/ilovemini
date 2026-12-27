@@ -179,6 +179,7 @@ class NoticeSerializer(serializers.ModelSerializer):
 class PartnerSerializer(serializers.ModelSerializer):
     service_categories = serializers.SerializerMethodField()
     introduction_images = serializers.SerializerMethodField()
+    logo_url = serializers.SerializerMethodField()
     storefront_photo_url = serializers.SerializerMethodField()
     representative_photo_url = serializers.SerializerMethodField()
 
@@ -209,6 +210,9 @@ class PartnerSerializer(serializers.ModelSerializer):
             return uploaded_image_url(request, f"/api/media/partners/{obj.pk}/{kind}/", data)
         return fallback if fallback.startswith("https://") else ""
 
+    def get_logo_url(self, obj):
+        return self._partner_photo_url(obj, "logo", obj.logo_data, "image/png", "")
+
     def get_storefront_photo_url(self, obj):
         return self._partner_photo_url(obj, "storefront", obj.storefront_photo_data, obj.storefront_photo_content_type, obj.storefront_photo_url)
 
@@ -225,7 +229,7 @@ class PartnerSerializer(serializers.ModelSerializer):
     average_rating = serializers.FloatField(read_only=True)
     class Meta:
         model = Partner
-        fields = ["id", "name", "branch_label", "region", "service_categories", "description", "business_info", "storefront_photo_url", "introduction_images", "representative_name", "representative_title", "representative_experience_years", "representative_photo_url", "address", "phone", "hours", "cafe_url", "kakao_channel_url", "map_url", "is_sponsored", "display_order", "review_count", "average_rating"]
+        fields = ["id", "name", "branch_label", "region", "service_categories", "description", "business_info", "logo_url", "storefront_photo_url", "introduction_images", "representative_name", "representative_title", "representative_experience_years", "representative_photo_url", "address", "phone", "hours", "cafe_url", "kakao_channel_url", "map_url", "is_sponsored", "display_order", "review_count", "average_rating"]
 
 
 class PartnerReviewSerializer(serializers.ModelSerializer):
