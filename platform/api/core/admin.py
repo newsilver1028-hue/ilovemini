@@ -6,6 +6,8 @@ from django.template.response import TemplateResponse
 from django.http import HttpResponseRedirect
 from django.utils.html import format_html
 from django import forms
+from .cafe_admin import CafeMemberAdminMixin, CafeStatusFilter
+from .cafe_members import STATUS_LABELS, cafe_nickname, cafe_status
 from django.contrib import admin
 from django.contrib import messages
 from django.contrib.admin.widgets import AdminDateWidget, AdminSplitDateTime
@@ -1249,17 +1251,18 @@ admin.site.unregister(User)
 
 
 @admin.register(User)
-class MemberUserAdmin(AdminCalendarMixin, UserAdmin):
+class MemberUserAdmin(CafeMemberAdminMixin, AdminCalendarMixin, UserAdmin):
     inlines = (NaverProfileInline, AppleProfileInline, MemberPointTransactionInline)
-    list_display = ("id", "display_nickname", "display_member_name", "email", "display_mobile", "ilovemini_grade", "display_points_balance", "display_workplaces", "is_active", "date_joined", "last_login")
+    list_display = ("id", "display_cafe_nickname", "display_cafe_check", "display_nickname", "display_member_name", "email", "display_mobile", "ilovemini_grade", "display_points_balance", "display_workplaces", "is_active", "date_joined", "last_login")
     search_fields = ("naver_identity__nickname", "naver_identity__cafe_nickname", "apple_identity__cafe_nickname", "email", "username", "first_name", "last_name", "naver_identity__mobile", "=id")
     list_per_page = 50
     date_hierarchy = "date_joined"
     ordering = ("-date_joined", "-id")
-    list_filter = ("is_active", "is_staff", "is_superuser", "groups")
-    readonly_fields = (*UserAdmin.readonly_fields, "display_nickname", "id", "display_workplaces", "display_points_earned", "display_points_used", "display_points_balance", "member_activity")
+    list_filter = (CafeStatusFilter, "is_active", "is_staff", "is_superuser", "groups")
+    search_help_text = "카페 닉네임, 네이버 별명, 이름, 회원번호, 연락처로 검색할 수 있습니다."
+    readonly_fields = (*UserAdmin.readonly_fields, "display_cafe_nickname", "display_cafe_check", "display_nickname", "id", "display_workplaces", "display_points_earned", "display_points_used", "display_points_balance", "member_activity")
     fieldsets = (
-        ("회원 식별 정보", {"fields": ("id", "display_nickname", "display_workplaces")}),
+        ("회원 식별 정보", {"fields": ("id", "display_cafe_nickname", "display_cafe_check", "display_nickname", "display_workplaces")}),
         ("회원 통합 이력", {"fields": ("member_activity",)}),
         ("포인트 요약", {"fields": ("display_points_earned", "display_points_used", "display_points_balance")}),
     ) + UserAdmin.fieldsets
@@ -1289,13 +1292,13 @@ class MemberUserAdmin(AdminCalendarMixin, UserAdmin):
     def display_member_name(self, obj):
         return obj.get_full_name() or "이름 미제공"
 
-    @admin.display(description="닉네임")
+    @admin.display(description="네이버 별명", empty_value="—")
     def display_nickname(self, obj):
-        return member_nickname(obj)
+        return getattr(getattr(obj, "naver_identity", None), "nickname", "") or None
 
     def get_queryset(self, request):
         point_total = PointTransaction.objects.filter(user_id=OuterRef("pk")).order_by().values("user_id").annotate(total=Sum("points_delta")).values("total")[:1]
-        return (super().get_queryset(request).select_related("naver_identity", "apple_identity")
+        return (super().get_queryset(request).select_related("naver_identity", "apple_identity", "cafe_nickname_check")
                 .prefetch_related("partner_memberships__partner", "groups")
                 .annotate(_point_balance=Coalesce(Subquery(point_total, output_field=IntegerField()), Value(0))))
     actions = [grade_action(code) for code in GRADES] + ["export_members_csv"]
@@ -1344,12 +1347,12 @@ class MemberUserAdmin(AdminCalendarMixin, UserAdmin):
         response["Content-Disposition"] = 'attachment; filename="ilovemini-members.csv"'
         response.write("\ufeff")
         writer = csv.writer(response)
-        writer.writerow(["회원번호", "닉네임", "회원 이름", "이메일", "프로필 사진", "성별", "생일", "연령대", "출생연도", "휴대전화번호", "회원등급", "소속 협력업체", "활성화", "가입일", "최근 로그인"])
+        writer.writerow(["회원번호", "닉네임", "회원 이름", "이메일", "프로필 사진", "성별", "생일", "연령대", "출생연도", "휴대전화번호", "회원등급", "소속 협력업체", "활성화", "가입일", "최근 로그인", "카페 닉네임", "카페 확인 상태"])
         def safe(value):
             value = str(value or "")
             return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) else value
         for user in queryset:
-            writer.writerow([user.pk, safe(member_nickname(user)), safe(user.get_full_name()), safe(user.email), *[safe(getattr(getattr(user, "naver_identity", None), key, "")) for key in ("profile_image", "gender", "birthday", "age", "birthyear", "mobile")], GRADES[member_grade(user)], safe(self.display_workplaces(user)), user.is_active, user.date_joined.isoformat(), user.last_login.isoformat() if user.last_login else ""])
+            writer.writerow([user.pk, safe(member_nickname(user)), safe(user.get_full_name()), safe(user.email), *[safe(getattr(getattr(user, "naver_identity", None), key, "")) for key in ("profile_image", "gender", "birthday", "age", "birthyear", "mobile")], GRADES[member_grade(user)], safe(self.display_workplaces(user)), user.is_active, user.date_joined.isoformat(), user.last_login.isoformat() if user.last_login else "", safe(cafe_nickname(user)), STATUS_LABELS[cafe_status(user)]])
         return response
 
     @admin.display(description="회원 등급")

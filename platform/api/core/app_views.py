@@ -5,6 +5,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q, F
 from django.utils import timezone
@@ -14,6 +15,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from .member_display import member_nickname
+from .cafe_members import NicknameConflict, cafe_fields, save_cafe_nickname, usable_nickname
 from .member_roles import GRADES, member_grade
 from .models import AppContent, AppRelease, MemberPreference, RecordCorrectionRequest, Vehicle, PartnerStaff, LedgerEntry, PartnerBooking
 from .integrity import ledger_record_hash, legacy_ledger_record_hash
@@ -123,26 +125,34 @@ class MemberPreferenceView(APIView):
 class MemberOverviewView(APIView):
     permission_classes = [IsAuthenticated]
     def get(self, request):
-        user = request.user; grade = member_grade(user); vehicles = active_vehicles(user)
-        identity = getattr(user, 'naver_identity', None) or getattr(user, 'apple_identity', None)
+        user = get_user_model().objects.select_related(
+            "naver_identity", "apple_identity", "cafe_nickname_check"
+        ).get(pk=request.user.pk)
+        grade = member_grade(user)
+        vehicles = active_vehicles(user)
         bookings = PartnerBooking.objects.filter(customer=user)
         verified = LedgerEntry.objects.filter(source='partner', vehicle__in=vehicles, vehicle__ownerships__user=user,
             vehicle__ownerships__ended_at__isnull=True, created_at__gte=F('vehicle__ownerships__started_at')).distinct().count()
         return Response({'member_id': user.pk, 'nickname': member_nickname(user),
-            'cafe_nickname': identity.cafe_nickname if identity else '',
+            **cafe_fields(user),
             'email': user.email, 'grade': grade,
             'grade_label': GRADES[grade], 'vehicle_count': vehicles.count(), 'booking_count': bookings.count(),
             'active_booking_count': bookings.filter(status__in=['requested','confirmed']).count(), 'verified_record_count': verified})
 
     def patch(self, request):
-        identity = getattr(request.user, 'naver_identity', None) or getattr(request.user, 'apple_identity', None)
-        if identity is None:
-            return Response({'detail': '로그인 회원 정보를 확인할 수 없습니다.'}, status=400)
-        nickname = serializers.CharField(max_length=40, allow_blank=False, trim_whitespace=True).run_validation(
-            request.data.get('cafe_nickname'))
-        identity.cafe_nickname = nickname
-        identity.save(update_fields=['cafe_nickname'])
-        return Response({'cafe_nickname': identity.cafe_nickname})
+        raw = request.data.get("cafe_nickname")
+        if not usable_nickname(raw):
+            return Response({"detail": "카페 닉네임은 특수 제어문자 없이 1~40자로 입력해 주세요."}, status=400)
+        previous = request.data.get("previous_cafe_nickname")
+        if "previous_cafe_nickname" in request.data and not isinstance(previous, str):
+            return Response({"detail": "기존 카페 닉네임을 확인해 주세요."}, status=400)
+        try:
+            return Response(save_cafe_nickname(request.user.pk, raw.strip(), previous))
+        except NicknameConflict as conflict:
+            return Response({"detail": str(conflict)}, status=409)
+        except ValueError as error:
+            return Response({"detail": str(error)}, status=400)
+
 
 class PassportPreviewView(APIView):
     permission_classes = [IsAuthenticated]

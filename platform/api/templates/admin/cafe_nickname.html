@@ -1,0 +1,41 @@
+{% extends "admin/base_site.html" %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">홈</a> ›
+  <a href="{% url 'admin:auth_user_changelist' %}">가입 회원</a> ›
+  <a href="{{ change_url }}">회원 {{ member.pk }}</a> › 카페 닉네임 확인
+</div>
+{% endblock %}
+{% block content %}
+<div id="content-main">
+  <section class="module" style="max-width: 46rem; padding: 1.25rem; overflow-wrap: anywhere">
+    <h2>회원 {{ member.pk }} · {{ state_label }}</h2>
+    <p>카페 닉네임</p>
+    <p><strong style="font-size: 1.5rem" dir="auto">{{ alias|default:"미등록" }}</strong></p>
+    {% if naver_alias %}<p>네이버 계정 별명　<bdi>{{ naver_alias }}</bdi></p>{% endif %}
+    {% if check %}
+      <p>{{ check.verified_at|date:"Y.m.d H:i" }} · {{ check.verified_by|default:"이전 관리자" }} 확인</p>
+      <p>확인을 해제하면 닉네임은 유지되고 상태는 ‘회원 입력’으로 바뀝니다.</p>
+    {% elif alias %}
+      <p>네이버 계정 별명은 카페마다 쓰는 닉네임과 다를 수 있습니다. 카페에서 이 회원의 닉네임을 직접 확인해 주세요.</p>
+    {% else %}
+      <p>앱의 MY에서 회원이 카페 닉네임을 등록하면 확인할 수 있습니다.</p>
+    {% endif %}
+    <p><a href="https://cafe.naver.com/minilover" target="_blank" rel="noopener noreferrer">아이러브미니 카페 열기 ↗</a></p>
+    {% if can_review %}
+      <form method="post">{% csrf_token %}
+        <input type="hidden" name="action" value="{{ action }}">
+        <input type="hidden" name="revision" value="{{ revision }}">
+        <input type="hidden" name="nickname" value="{{ alias }}">
+        {% if not check %}
+          <p><label><input type="checkbox" name="compared" value="yes" required> 카페에서 이 회원의 닉네임을 대조했습니다.</label></p>
+        {% endif %}
+        <div class="submit-row">
+          <input type="submit" class="default" value="{% if check %}확인 해제{% else %}관리자 확인 저장{% endif %}">
+          <a href="{{ change_url }}">회원 정보로 돌아가기</a>
+        </div>
+      </form>
+    {% else %}<p><a href="{{ change_url }}">회원 정보로 돌아가기</a></p>{% endif %}
+  </section>
+</div>
+{% endblock %}

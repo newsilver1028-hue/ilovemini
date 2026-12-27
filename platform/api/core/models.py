@@ -1151,6 +1151,19 @@ class AppleIdentity(models.Model):
         return self.email or self.subject[:12]
 
 
+class CafeNicknameCheck(models.Model):
+    """A staff check of one exact cafe alias. Never inferred from Naver Login."""
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="cafe_nickname_check")
+    nickname = models.CharField("확인한 카페 닉네임", max_length=40)
+    nickname_key = models.TextField(unique=True, editable=False)
+    verified_at = models.DateTimeField("확인 일시", auto_now_add=True)
+    verified_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
+
+    class Meta:
+        verbose_name = "카페 닉네임 확인"
+        verbose_name_plural = verbose_name
+
+
 class AppReviewAccount(models.Model):
     """Admin-managed demo credentials for app store review."""
     username = models.CharField("심사용 아이디", max_length=150, unique=True)

@@ -13,6 +13,20 @@
     <script src="{% url 'admin:jsi18n' %}"></script>
   {% endif %}
   {{ media.css }}
+  {% if member_grade_help %}
+    <style>
+      .cafe-alias-filters {display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0 16px}
+      .cafe-alias-filters strong {margin-inline-end:6px;font-size:13px}
+      #changelist .cafe-alias-filters a {padding:8px 12px;border:1px solid var(--hairline-color);border-radius:20px;font-size:13px;color:var(--body-fg)}
+      #changelist .cafe-alias-filters a[aria-current] {background:#ad1830;border-color:#ad1830;color:white}
+      #changelist .cafe-alias-filters a:hover {border-color:#ad1830}
+      #changelist #result_list .field-display_cafe_check a {white-space:nowrap}
+      @container (min-width:941px) {
+        body.ops-desk #changelist #result_list tbody tr .field-display_cafe_nickname {min-width:6em;max-width:15em;word-break:keep-all;overflow-wrap:anywhere}
+        body.ops-desk #changelist #result_list tbody tr .field-display_cafe_check {min-width:6em;white-space:nowrap}
+      }
+    </style>
+  {% endif %}
   {% if not actions_on_top and not actions_on_bottom %}
     <style>
       #changelist table thead th:first-child {width: inherit}
@@ -119,6 +133,13 @@
       <div class="changelist-form-container">
         {% block search %}{% search_form cl %}{% endblock %}
         {% if member_grade_help %}
+          <nav class="cafe-alias-filters" aria-label="카페 닉네임 상태 필터">
+            <strong>카페 닉네임</strong>
+            <a href="{% querystring cafe_status=None p=None %}" {% if not request.GET.cafe_status %}aria-current="page"{% endif %}>전체</a>
+            <a href="{% querystring cafe_status='pending' p=None %}" {% if request.GET.cafe_status == 'pending' %}aria-current="page"{% endif %}>회원 입력</a>
+            <a href="{% querystring cafe_status='verified' p=None %}" {% if request.GET.cafe_status == 'verified' %}aria-current="page"{% endif %}>관리자 확인</a>
+            <a href="{% querystring cafe_status='empty' p=None %}" {% if request.GET.cafe_status == 'empty' %}aria-current="page"{% endif %}>미등록</a>
+          </nav>
           <details class="ops-grade-help">
             <summary>회원 등급과 협력업체 권한 변경 방법</summary>
             회원을 선택하고 작업 메뉴에서 등급을 선택한 뒤 ‘적용’을 누르세요. 협력업체 등급은 다음 화면에서 소속 업체와 예약·정비기록 권한을 지정하면 바로 활성화됩니다.

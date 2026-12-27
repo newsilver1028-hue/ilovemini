@@ -73,6 +73,7 @@ class MemberAutocompleteView(AutocompleteJsonView):
                 | Q(first_name__icontains=term)
                 | Q(last_name__icontains=term)
                 | Q(naver_identity__nickname__icontains=term)
+                | Q(naver_identity__cafe_nickname__icontains=term)
                 | Q(apple_identity__cafe_nickname__icontains=term)
             )
 

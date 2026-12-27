@@ -19,6 +19,8 @@ from django.shortcuts import redirect
 from django.utils import timezone
 from django.utils.html import escape
 from django.views import View
+from .cafe_members import cafe_nickname
+from .models import CafeNicknameCheck
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 from rest_framework import permissions, status
@@ -296,6 +298,7 @@ class NaverCompleteView(APIView):
             profile.setdefault("nickname", attempt.nickname)
             stored_grant = open_grant(attempt.sealed_grant)
             user = user_for_profile(profile)
+            offer_alias = user.last_login is None and not cafe_nickname(user)
             now = timezone.now()
             user.last_login = now
             user.save(update_fields=["last_login"])
@@ -311,6 +314,8 @@ class NaverCompleteView(APIView):
             attempt.sealed_grant = ""
             attempt.save(update_fields=["user", "ticket_digest", "profile_data", "sealed_grant"])
             tokens = jwt_pair(user)
+            if offer_alias:
+                tokens["cafe_nickname_prompt"] = True
         return Response(tokens)
 
 
@@ -742,6 +747,8 @@ class AccountDeletionView(APIView):
                 NaverOAuthAttempt.objects.filter(provider_subject=naver_subject).delete()
             clear_expired_oauth_grants()
             MemberConsent.objects.filter(user=user).delete()
+            CafeNicknameCheck.objects.filter(user=user).delete()
+            CafeNicknameCheck.objects.filter(verified_by=user).update(verified_by=None)
             NaverIdentity.objects.filter(user=user).delete()
             AppleIdentity.objects.filter(user=user).delete()
             AppReviewAccount.objects.filter(user=user).update(user=None)
