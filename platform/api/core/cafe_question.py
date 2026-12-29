@@ -15,6 +15,7 @@ from django.contrib.auth import get_user_model
 from django.core import signing
 from django.db import transaction
 from django.http import HttpResponse
+from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from PIL import Image, ImageOps
@@ -64,9 +65,13 @@ def cafe_callback(state, code):
         rows.update(status='failed', sealed='')
     message = ('네이버 계정을 확인했습니다. 아직 게시되지 않았습니다. 아이러브미니 앱으로 돌아가 ‘카페에 등록하기’를 눌러 글을 확인해 주세요.'
                if ok else '인증이 취소되었거나 만료되었습니다. 앱과 같은 네이버 계정으로 다시 연결해 주세요.')
-    return HttpResponse('<meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-                        '<title>미니박사</title><main style="padding:2rem;line-height:1.7"><h2>아이러브미니</h2>'
-                        +message+'</main>',headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
+    return HttpResponse(
+        '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+        f'<title>미니박사</title>{render_to_string("brand_icons.html")}</head>'
+        '<body><main style="padding:2rem;line-height:1.7"><h2>아이러브미니</h2>'
+        f'{message}</main></body></html>',
+        headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'},
+    )
 
 
 def clean_photo(file):

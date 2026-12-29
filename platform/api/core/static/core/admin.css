@@ -111,16 +111,6 @@ body {
   letter-spacing: .08em;
 }
 
-.mini-mark {
-  padding: 6px 10px;
-  border: 1px solid #b3213b;
-  border-radius: 9px;
-  background: transparent;
-  color: #b3213b;
-  font-size: 12px;
-  font-weight: 900;
-}
-
 div.breadcrumbs {
   padding: 13px 28px;
   background: var(--breadcrumbs-bg) !important;

@@ -16,6 +16,7 @@ from django.contrib.auth.hashers import check_password
 from django.db import models, transaction
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect
+from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.html import escape
 from django.views import View
@@ -110,9 +111,10 @@ def partner_naver_handoff(ticket):
     action = escape(settings.ADMIN_CUSTOM_ORIGIN + "/partner-admin/naver/complete/")
     safe_ticket = escape(ticket)
     response = HttpResponse(
-        "<!doctype html><html lang='ko'><meta charset='utf-8'>"
+        "<!doctype html><html lang='ko'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
         "<meta name='referrer' content='no-referrer'><title>로그인 확인 중</title>"
+        f"{render_to_string('brand_icons.html')}</head>"
         "<body><main><p>협력업체 계정을 확인하고 있습니다.</p>"
         f"<form id='handoff' method='post' action='{action}'>"
         f"<input type='hidden' name='ticket' value='{safe_ticket}'>"
@@ -123,7 +125,7 @@ def partner_naver_handoff(ticket):
     response["Cache-Control"] = "no-store, private"
     response["Referrer-Policy"] = "no-referrer"
     response["Content-Security-Policy"] = (
-        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+        "default-src 'none'; img-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
         f"form-action {settings.ADMIN_CUSTOM_ORIGIN}; base-uri 'none'; frame-ancestors 'none'"
     )
     return response

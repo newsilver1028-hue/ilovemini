@@ -1,5 +1,6 @@
 {% extends "admin/base.html" %}
 {% load i18n static %}
+{% block extrahead %}{{ block.super }}{% include "brand_icons.html" %}{% endblock %}
 {% block title %}{% if form.errors %}{% translate "Error:" %} {% endif %}앱 운영 관리자 로그인 · ILOVEMINI{% endblock %}
 {% block dark-mode-vars %}{% include "admin/operations_theme_head.html" %}{% endblock %}
 {% block extrastyle %}{{ block.super }}{{ form.media }}{% endblock %}

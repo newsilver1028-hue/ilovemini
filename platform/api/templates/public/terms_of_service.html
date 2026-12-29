@@ -2,6 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
+  {% include "brand_icons.html" %}
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f6f7">
   <link rel="canonical" href="https://ilovemini.co.kr/terms">
@@ -14,6 +15,7 @@
     .head, main, footer { width:min(900px,100%); margin:auto; }
     .brand { color:#fff; text-decoration:none; font-weight:800; letter-spacing:.14em; }
     .brand b { color:#f13b50; }
+    .brand img { vertical-align:middle; margin-right:.6rem; }
     main { padding:34px 18px 52px; }
     h1 { margin:0 0 8px; font-size:clamp(26px,5vw,36px); line-height:1.3; }
     .updated, footer { color:var(--muted); font-size:14px; }
@@ -26,7 +28,7 @@
   </style>
 </head>
 <body>
-  <header><div class="head"><a class="brand" href="/">I <b>LOVE</b> MINI</a></div></header>
+  <header><div class="head"><a class="brand" href="/"><img src="/favicon-96x96.png?v=2" width="34" height="34" alt="">I <b>LOVE</b> MINI</a></div></header>
   <main>
     <h1>아이러브미니 서비스 이용약관</h1>
     <div class="updated">시행일: 2026년 10월 20일</div>

@@ -21,6 +21,10 @@
   {% if request.GET.naver_error == "access_disabled" %}<p class="errornote">현재 담당 업무가 해제된 계정입니다. 운영자에게 권한 확인을 요청해 주세요.</p>{% endif %}
   {% if request.GET.naver_error == "other_shop" %}<p class="errornote">다른 업체에 등록된 계정입니다. 기존 소속을 선택하거나 운영자에게 변경을 요청해 주세요.</p>{% endif %}
   <div id="content-main">
+    <div class="partner-login-brand">
+      <img src="/favicon-96x96.png?v=2" width="42" height="42" alt="">
+      <strong>ILOVEMINI · 업체 관리자</strong>
+    </div>
     <p><strong>처음 이용하는 담당자</strong><br>아이러브미니 앱에 가입한 네이버 계정으로 아래 업체를 선택해 신청하세요. 본사에서 소속과 담당 업무를 확인한 뒤 승인합니다.</p>
     <p><strong>승인된 담당자</strong><br>같은 계정으로 로그인하면 앱 예약과 매장 업무를 확인할 수 있습니다.</p>
     <form method="get" action="{% url 'partner_naver_start' %}">
@@ -38,6 +42,7 @@
 {% block extrastyle %}{{ block.super }}
 <style>
 #content-main { max-width: 420px; }
+.partner-login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 1rem; font-size: 1.1rem; }
 #content-main p { line-height: 1.65; }
 #content-main label { display: block; margin: 1rem 0 .35rem; font-weight: 700; }
 #content-main select { box-sizing: border-box; width: 100%; min-height: 42px; margin-bottom: .8rem; padding: 8px 10px; }
