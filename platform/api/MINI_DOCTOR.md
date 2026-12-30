@@ -133,3 +133,14 @@ python manage.py test core.test_mini_doctor
 cd ../mobile
 flutter test
 ```
+
+## 네이버 카페 질문 글쓰기 전환 (2027년 1월 27일)
+
+[네이버 공식 공지](https://developers.naver.com/notice/article/36349)에 따라 카페 가입·글쓰기 API가 종료됩니다. 일반 네이버 로그인과 관련 글 링크는 이 변경과 별개입니다.
+
+- 신규 앱은 기존에 편집할 수 있는 초안과 응답의 서명된 `note_token`을 유지합니다. 글쓰기 버튼을 제목/본문 확인, 각각 복사, [미니박사 게시판 열기](https://m.cafe.naver.com/ca-fe/web/cafes/13071593/menus/81)로 바꿉니다. 회원이 네이버 카페에서 직접 붙여 넣고 게시합니다. 카페 이동, 복사, 초안 검증은 게시 성공이 아닙니다. 사진은 카페에서 개인정보를 확인한 후 직접 첨부합니다.
+- `POST /api/v2/mini-assistant/cafe/`에 기존 회원 인증과 `{"action":"manual","ticket":"<note_token>","title":"...","body":"...","confirm":true}`를 보내면 서버가 서명·차량 소유권·개인정보·길이를 확인합니다. 정상 결과는 `status=manual`과 고정 HTTPS `board_url`입니다. 제목과 본문을 저장하지 않고 네이버 OAuth/글쓰기/사진 API를 호출하지 않습니다. 제목과 본문은 각각 복사합니다. 편집 후에는 다시 검증합니다.
+- 이미 서버에 남은 `posted`, `sending`, `unknown`은 그대로 반환하며 중복 등록하지 않도록 기존 글 또는 결과를 확인합니다.
+- 2027-01-27 00:00 KST부터 구버전 클라이언트의 `start`, `publish`, `status` 및 카페 재연결 콜백은 기존 결과 또는 `status=failed`, `code=cafe_write_retired`, 직접 작성 안내와 게시판 주소를 반환합니다. 재연결 안내로 다시 돌아가지 않습니다. 일반 로그인 토큰을 삭제하거나 재연결을 차단하지 않습니다. 이전 날짜에는 구버전 API가 유지됩니다.
+- 앱 통합: `platform/mobile/lib/mini_doctor_cafe_handoff.dart`의 `showMiniDoctorCafeHandoff(context, api: api, ticket: noteToken, title: editableTitle, body: editableBody)`를 기존 초안 버튼 대신 호출합니다. 현재 GitHub 앱 체크아웃에는 미니박사 실제 화면이 없어 기존 버튼의 연결은 별도 실제 앱 소스에서 해야 합니다. 기존 앱, iOS/Android 기기에서 초안 편집 후 재확인, 복사/붙여넣기, 카페 브라우저로 열기, 기기 미설치 상태의 링크, 실패 시 재연결 반복 없음과 기존 글 링크를 검증한 후 배포합니다.
+- 이 변경은 마이그레이션이 없습니다. 검증: `DJANGO_DEBUG=1 DATABASE_ENGINE=sqlite python manage.py test core.test_cafe_question core.test_naver_cafe_token core.test_assistant core.test_privacy_policy core.test_account_deletion`. 모든 테스트 글과 사진은 가상이며 실제 카페에 게시하지 않습니다.

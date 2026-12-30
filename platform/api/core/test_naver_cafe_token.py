@@ -68,6 +68,9 @@ class NaverCafeTokenTests(TestCase):
         self.api = APIClient()
         self.api.force_authenticate(self.user)
         self.note = ticket(self.user, None, "와이퍼", {"kind": "guide", "answer": "test"})["note_token"]
+        legacy = patch("core.cafe_question.retired", return_value=False)
+        legacy.start()
+        self.addCleanup(legacy.stop)
         self.cafe = patch("core.cafe_question.requests.post")
         self.http = self.cafe.start()
         self.addCleanup(self.cafe.stop)
