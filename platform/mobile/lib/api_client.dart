@@ -431,6 +431,31 @@ class ApiClient {
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
+  /// Validate a Mini Doctor draft without sending it to Naver or uploading a photo.
+  Future<Map<String, dynamic>> validateMiniDoctorCafeDraft({
+    required String ticket,
+    required String title,
+    required String body,
+  }) async {
+    final token = await _storage.read(key: 'access_token');
+    if (token == null) throw Exception('로그인이 필요합니다.');
+    final response = await _client.post(_uri('v2/mini-assistant/cafe'),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+          'Cache-Control': 'no-store',
+        },
+        body: jsonEncode({
+          'action': 'manual',
+          'ticket': ticket,
+          'title': title,
+          'body': body,
+          'confirm': true,
+        }));
+    if (response.statusCode != 200) throw Exception(_message(response));
+    return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
   Future<Map<String, dynamic>> searchCafePosts(String query) async {
     final uri = _uri('cafe/search').replace(queryParameters: {'q': query});
     final response = await _client.get(uri);
